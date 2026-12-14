@@ -56,6 +56,15 @@ function nonEmpty(value: string | undefined): string | undefined {
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** Remove barras finais em tempo linear O(n), sem regex sujeita a ReDoS. */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.codePointAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export function loadBuyerApiConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): BuyerApiConfig {
@@ -73,12 +82,14 @@ export function loadBuyerApiConfig(
 export function loadBuyerWorkerConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): BuyerWorkerConfig {
-  const rawSellerUrl = nonEmpty(env.SELLER_API_URL)?.replace(/\/+$/, '');
+  const rawSellerUrl = nonEmpty(env.SELLER_API_URL);
+  const normalizedSellerUrl =
+    rawSellerUrl !== undefined ? stripTrailingSlashes(rawSellerUrl) : undefined;
   return buyerWorkerConfigSchema.parse({
     tasksTableName: nonEmpty(env.TASKS_TABLE_NAME),
     paymentDecisionsTableName: nonEmpty(env.PAYMENT_DECISIONS_TABLE_NAME),
     buyerKmsKeyId: nonEmpty(env.BUYER_KMS_KEY_ID),
-    sellerApiUrl: rawSellerUrl,
+    sellerApiUrl: normalizedSellerUrl,
     sellerPayTo: nonEmpty(env.SELLER_PAY_TO),
     network: nonEmpty(env.X402_NETWORK) ?? BASE_SEPOLIA_NETWORK,
     bedrockModelId: nonEmpty(env.BEDROCK_MODEL_ID),

@@ -86,7 +86,7 @@ describe('createGuardedSellerClient (integração com seller x402 v2)', () => {
     const { signer, signSpy } = makeMockSigner();
 
     const client = createGuardedSellerClient({
-      sellerApiUrl: 'http://seller.local',
+      sellerApiUrl: 'http://seller.local////',
       expectedPayTo: SELLER_PAY_TO,
       maxGlobalBudgetUnits: parseUsdc('0.10'),
       repository: repo,
@@ -135,7 +135,7 @@ describe('createGuardedSellerClient (integração com seller x402 v2)', () => {
     const { signer, signSpy } = makeMockSigner();
 
     const client = createGuardedSellerClient({
-      sellerApiUrl: 'http://seller.local',
+      sellerApiUrl: 'http://seller.local////',
       expectedPayTo: SELLER_PAY_TO,
       maxGlobalBudgetUnits: parseUsdc('0.10'),
       repository: repo,

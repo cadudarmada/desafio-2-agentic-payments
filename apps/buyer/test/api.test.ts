@@ -22,7 +22,7 @@ import {
   extractBearerToken,
   type AccessTokenVerifier,
 } from '../src/auth.js';
-import { loadBuyerApiConfig, loadBuyerWorkerConfig } from '../src/config.js';
+import { loadBuyerApiConfig, loadBuyerWorkerConfig, stripTrailingSlashes } from '../src/config.js';
 import type { KmsSignerClient } from '../src/kms-signer.js';
 import { processBuyerTask } from '../src/worker-lambda.js';
 import { InMemoryBuyerRepository } from './helpers.js';
@@ -418,7 +418,13 @@ describe('Buyer Worker handler e configuração', () => {
     }
   });
 
-  it('validates buyer API/worker env configs and extractBearerToken', () => {
+  it('validates buyer API/worker env configs, stripTrailingSlashes and extractBearerToken', () => {
+    expect(stripTrailingSlashes('https://api.example.test')).toBe('https://api.example.test');
+    expect(stripTrailingSlashes('https://api.example.test/')).toBe('https://api.example.test');
+    expect(stripTrailingSlashes('https://api.example.test/////')).toBe('https://api.example.test');
+    expect(stripTrailingSlashes('////')).toBe('');
+    expect(stripTrailingSlashes('')).toBe('');
+
     expect(extractBearerToken(undefined)).toBeNull();
     expect(extractBearerToken('Basic xyz')).toBeNull();
     expect(extractBearerToken('Bearer abc.def.ghi')).toBe('abc.def.ghi');
@@ -436,7 +442,7 @@ describe('Buyer Worker handler e configuração', () => {
       TASKS_TABLE_NAME: 'Tasks',
       PAYMENT_DECISIONS_TABLE_NAME: 'Decisions',
       BUYER_KMS_KEY_ID: 'alias/agentic-shop-buyer',
-      SELLER_API_URL: 'https://api.example.test/',
+      SELLER_API_URL: 'https://api.example.test////',
       SELLER_PAY_TO: SELLER_PAY_TO,
       X402_NETWORK: BASE_SEPOLIA_NETWORK,
       BEDROCK_MODEL_ID: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',

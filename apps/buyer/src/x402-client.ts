@@ -19,6 +19,7 @@ import { x402Client, x402HTTPClient } from '@x402/core/client';
 import type { ClientEvmSigner } from '@x402/evm';
 import { ExactEvmScheme } from '@x402/evm/exact/client';
 import type { z } from 'zod';
+import { stripTrailingSlashes } from './config.js';
 import type { BuyerRepository } from './repository.js';
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -68,7 +69,7 @@ function buildUrl(
   route: string,
   query?: Readonly<Record<string, string | undefined>>,
 ): string {
-  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const cleanBase = stripTrailingSlashes(baseUrl);
   const url = new URL(`${cleanBase}${route}`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
