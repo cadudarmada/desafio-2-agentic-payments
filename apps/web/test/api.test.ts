@@ -63,6 +63,20 @@ describe('createWebApiClient & error sanitization', () => {
         );
       }
 
+      if (url.endsWith('/wallet/balance') && init?.method === 'GET') {
+        expect(headers.get('authorization')).toBe('Bearer access-tok');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              address: '0x4e4eF2C5723B8bCAA086D31Db1B3b608e8930a74',
+              balanceUsdc: '19.95',
+              network: 'base-sepolia',
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.endsWith('/tasks') && init?.method === 'POST') {
         expect(headers.get('authorization')).toBe('Bearer access-tok');
         const bodyText = typeof init.body === 'string' ? init.body : '';
@@ -121,6 +135,13 @@ describe('createWebApiClient & error sanitization', () => {
 
     const updated = await api.updateCatalogStores(['loja-promo-c'], 'access-tok');
     expect(updated.enabledStoreIds).toEqual(['loja-promo-c']);
+
+    const wallet = await api.fetchWalletBalance('access-tok');
+    expect(wallet).toEqual({
+      address: '0x4e4eF2C5723B8bCAA086D31Db1B3b608e8930a74',
+      balanceUsdc: '19.95',
+      network: 'base-sepolia',
+    });
 
     const accepted = await api.createTask(
       { task: 'Fone com entrega', budgetUsdc: '0.05' },

@@ -16,4 +16,5 @@ export {
   type WorkerDependencies,
   type WorkerExecutionResult,
 } from './worker-lambda.js';
+export * from './wallet-balance.js';
 export * from './x402-client.js';

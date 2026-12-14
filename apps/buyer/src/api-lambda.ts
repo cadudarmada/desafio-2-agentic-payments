@@ -1,5 +1,6 @@
 import { parseUsdc } from '@agentic-shop/shared';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { KMSClient } from '@aws-sdk/client-kms';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handle, type LambdaContext, type LambdaEvent } from '@hono/aws-lambda';
@@ -8,6 +9,7 @@ import { createBuyerApiApp, type WorkerDispatcher } from './api.js';
 import { createCognitoAccessTokenVerifier } from './auth.js';
 import { loadBuyerApiConfig } from './config.js';
 import { DynamoBuyerRepository } from './repository.js';
+import { createKmsWalletBalanceReader } from './wallet-balance.js';
 
 export type BuyerApiLambdaHandler = ReturnType<typeof handle>;
 
@@ -54,6 +56,14 @@ export async function handler(event: LambdaEvent, lambdaContext?: LambdaContext)
       lambdaClient: new LambdaClient({}),
       functionName: config.buyerWorkerFunctionName,
     });
+    const walletBalanceReader =
+      config.buyerKmsKeyArn !== undefined
+        ? createKmsWalletBalanceReader({
+            kmsKeyId: config.buyerKmsKeyArn,
+            kmsClient: new KMSClient({}),
+            ...(config.baseSepoliaRpcUrl !== undefined ? { rpcUrl: config.baseSepoliaRpcUrl } : {}),
+          })
+        : undefined;
 
     const app = createBuyerApiApp({
       repository,
@@ -61,6 +71,7 @@ export async function handler(event: LambdaEvent, lambdaContext?: LambdaContext)
       workerDispatcher,
       maxGlobalBudgetUnits: parseUsdc(config.maxBudgetUsdc),
       defaultBudgetUsdc: config.defaultBudgetUsdc,
+      ...(walletBalanceReader !== undefined ? { walletBalanceReader } : {}),
     });
     cachedHandler = createBuyerApiLambdaHandler(app);
   }

@@ -8,6 +8,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { extractBearerToken, type AccessTokenVerifier } from './auth.js';
 import type { BuyerRepository } from './repository.js';
+import type { WalletBalanceReader } from './wallet-balance.js';
 
 export interface WorkerDispatcher {
   dispatch(payload: { readonly taskId: string }): Promise<void>;
@@ -19,6 +20,7 @@ export interface BuyerApiAppOptions {
   readonly workerDispatcher: WorkerDispatcher;
   readonly maxGlobalBudgetUnits: bigint;
   readonly defaultBudgetUsdc?: string;
+  readonly walletBalanceReader?: WalletBalanceReader;
   readonly now?: () => string;
   readonly nextTaskId?: () => string;
 }
@@ -135,6 +137,18 @@ export function createBuyerApiApp(options: BuyerApiAppOptions): Hono {
       return c.json({ error: 'TASK_NOT_FOUND' }, 404);
     }
     return c.json(status, 200);
+  });
+
+  app.get('/wallet/balance', async (c) => {
+    if (!options.walletBalanceReader) {
+      return c.json({ error: 'WALLET_NOT_CONFIGURED' }, 503);
+    }
+    try {
+      const balance = await options.walletBalanceReader.getBalance();
+      return c.json(balance, 200);
+    } catch {
+      return c.json({ error: 'WALLET_BALANCE_UNAVAILABLE' }, 502);
+    }
   });
 
   return app;

@@ -2,7 +2,7 @@ export interface BuyerOrderPreset {
   readonly id: string;
   readonly label: string;
   readonly subtitle: string;
-  /** Texto do pedido do usuário — nunca contém valores de orçamento/teto (regra 6). */
+  /** Texto do pedido do usuário — nunca contém valores de orçamento/teto (regra 6) nem CEP. */
   readonly task: string;
   /** Campo separado enviado em `POST /tasks` via Opções avançadas (`budgetUsdc`). */
   readonly budgetUsdc: string;
@@ -14,9 +14,9 @@ export interface BuyerOrderPreset {
 export const BUYER_ORDER_PRESETS: readonly BuyerOrderPreset[] = [
   {
     id: 'fone-entrega',
-    label: 'Fone com entrega (CEP 01310100)',
+    label: 'Fone com entrega',
     subtitle: 'Cenário A · Teto padrão 0.05 USDC',
-    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega para o CEP 01310100?',
+    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega?',
     budgetUsdc: '0.05',
   },
   {
@@ -27,10 +27,31 @@ export const BUYER_ORDER_PRESETS: readonly BuyerOrderPreset[] = [
     budgetUsdc: '0.05',
   },
   {
+    id: 'teclado-entrega',
+    label: 'Teclado Mecânico com entrega',
+    subtitle: 'Frete define o vencedor · Teto 0.05 USDC',
+    task: 'Onde o Teclado Mecânico Compacto sai mais barato com entrega?',
+    budgetUsdc: '0.05',
+  },
+  {
+    id: 'mouse-entrega',
+    label: 'Mouse Gamer com entrega',
+    subtitle: 'Cupom promocional muda o vencedor · Teto 0.05 USDC',
+    task: 'Onde o Mouse Gamer Sem Fio sai mais barato com entrega?',
+    budgetUsdc: '0.05',
+  },
+  {
+    id: 'fone-preco-alvo',
+    label: 'Fone abaixo de R$ 175,00 (preço alvo)',
+    subtitle: 'Condição de preço máximo · Teto 0.05 USDC',
+    task: 'Encontre o Fone Bluetooth ANC Studio apenas se o preço total com entrega ficar abaixo de R$ 175,00. Se nenhuma loja atender à condição, informe claramente que não vale comprar.',
+    budgetUsdc: '0.05',
+  },
+  {
     id: 'fone-teto-apertado',
     label: 'Fone com teto reduzido (bloqueio)',
-    subtitle: 'Cenário B · Teto 0.03 USDC (bloqueia 0.02)',
-    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega no CEP 01310100? Pode consultar frete e cupom.',
+    subtitle: 'Cenário B · Teto 0.03 USDC (bloqueia chamadas extras além do teto)',
+    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega? Consulte cupom e entrega.',
     budgetUsdc: '0.03',
   },
   {

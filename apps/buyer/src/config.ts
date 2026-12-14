@@ -25,6 +25,8 @@ const buyerApiConfigSchema = z
     cognitoAppClientId: z.string().min(1),
     defaultBudgetUsdc: usdcDecimalSchema,
     maxBudgetUsdc: usdcDecimalSchema,
+    buyerKmsKeyArn: z.string().min(1).optional(),
+    baseSepoliaRpcUrl: httpUrlSchema.optional(),
   })
   .refine((cfg) => parseUsdc(cfg.defaultBudgetUsdc) <= parseUsdc(cfg.maxBudgetUsdc), {
     error: 'DEFAULT_BUDGET_USDC cannot exceed MAX_BUDGET_USDC',
@@ -68,6 +70,10 @@ export function stripTrailingSlashes(value: string): string {
 export function loadBuyerApiConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): BuyerApiConfig {
+  const buyerKmsKeyArn = nonEmpty(env.BUYER_KMS_KEY_ARN) ?? nonEmpty(env.BUYER_KMS_KEY_ID);
+  const rawRpcUrl = nonEmpty(env.BASE_SEPOLIA_RPC_URL);
+  const baseSepoliaRpcUrl = rawRpcUrl !== undefined ? stripTrailingSlashes(rawRpcUrl) : undefined;
+
   return buyerApiConfigSchema.parse({
     tasksTableName: nonEmpty(env.TASKS_TABLE_NAME),
     paymentDecisionsTableName: nonEmpty(env.PAYMENT_DECISIONS_TABLE_NAME),
@@ -76,6 +82,8 @@ export function loadBuyerApiConfig(
     cognitoAppClientId: nonEmpty(env.COGNITO_APP_CLIENT_ID),
     defaultBudgetUsdc: nonEmpty(env.DEFAULT_BUDGET_USDC) ?? DEFAULT_BUDGET_USDC,
     maxBudgetUsdc: nonEmpty(env.MAX_BUDGET_USDC) ?? DEFAULT_MAX_BUDGET_USDC,
+    ...(buyerKmsKeyArn !== undefined ? { buyerKmsKeyArn } : {}),
+    ...(baseSepoliaRpcUrl !== undefined ? { baseSepoliaRpcUrl } : {}),
   });
 }
 

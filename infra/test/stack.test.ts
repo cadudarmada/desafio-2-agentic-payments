@@ -160,8 +160,13 @@ describe('AppStack infrastructure assertions', () => {
       AuthorizerType: 'JWT',
     });
 
-    // Rotas autenticadas com JWT Cognito (buyer + toggle administrativo de lojas promocionais)
-    for (const routeKey of ['POST /tasks', 'GET /tasks/{id}', 'POST /catalogo/lojas']) {
+    // Rotas autenticadas com JWT Cognito (buyer + saldo da carteira + toggle de lojas promocionais)
+    for (const routeKey of [
+      'POST /tasks',
+      'GET /tasks/{id}',
+      'GET /wallet/balance',
+      'POST /catalogo/lojas',
+    ]) {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
         RouteKey: routeKey,
         AuthorizationType: 'JWT',

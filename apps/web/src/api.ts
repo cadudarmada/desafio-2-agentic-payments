@@ -4,11 +4,13 @@ import {
   createTaskRequestSchema,
   taskStatusResponseSchema,
   updateCatalogStoresRequestSchema,
+  walletBalanceResponseSchema,
   type CatalogStoresResponse,
   type CreateTaskAcceptedResponse,
   type CreateTaskRequest,
   type PromotionalStoreId,
   type TaskStatusResponse,
+  type WalletBalanceResponse,
 } from '@agentic-shop/shared';
 import { stripTrailingSlashes } from './config.js';
 
@@ -40,6 +42,7 @@ export interface WebApiClient {
     enabledStoreIds: readonly PromotionalStoreId[],
     accessToken: string,
   ): Promise<CatalogStoresResponse>;
+  fetchWalletBalance(accessToken: string): Promise<WalletBalanceResponse>;
   createTask(request: CreateTaskRequest, accessToken: string): Promise<CreateTaskAcceptedResponse>;
   getTaskStatus(taskId: string, accessToken: string): Promise<TaskStatusResponse>;
   pollTaskUntilDone(
@@ -110,6 +113,14 @@ export function createWebApiClient(params: {
         body: JSON.stringify(payload),
       });
       return catalogStoresResponseSchema.parse(data);
+    },
+
+    async fetchWalletBalance(accessToken: string): Promise<WalletBalanceResponse> {
+      const data = await requestJson('/wallet/balance', {
+        method: 'GET',
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+      return walletBalanceResponseSchema.parse(data);
     },
 
     async createTask(
