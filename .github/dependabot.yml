@@ -1,0 +1,54 @@
+# Camada 3A: dependências sob vigilância, com pouco ruído.
+# - minor/patch agrupados num PR semanal
+# - cooldown para versões recém-publicadas
+# - security updates NÃO são agrupados nem esperam cooldown: chegam como PR imediato
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'build(deps)'
+    labels: [dependencies]
+    # Majors que não podemos aceitar ainda. Revise quando o motivo deixar de valer.
+    ignore:
+      # typescript-eslint 8.x exige typescript <6.1 (TS 7 quebra o lint: ERESOLVE).
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # Tipos acompanham o runtime: Node 24 (.nvmrc). Suba junto com o Node.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+    groups:
+      # CDK libs, CLI and cdk-nag move together: one PR, one synth to verify.
+      aws-cdk:
+        patterns: ['aws-cdk', 'aws-cdk-lib', 'constructs', 'cdk-nag']
+      dev-tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+      runtime:
+        dependency-type: production
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'ci(deps)'
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ['*']

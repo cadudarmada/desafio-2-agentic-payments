@@ -1,0 +1,34 @@
+# Regras do projeto: a chave do buyer vive só no AWS KMS (AGENTS.md, regra 1).
+rules:
+  - id: no-local-private-key
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Carteira criada a partir de chave privada local. A chave do buyer fica no AWS KMS:
+      assine via signer KMS, nunca com privateKeyToAccount/new Wallet.
+    metadata:
+      category: security
+      cwe: 'CWE-321: Use of Hard-coded Cryptographic Key'
+    patterns:
+      - pattern-either:
+          - pattern: privateKeyToAccount(...)
+          - pattern: new Wallet(...)
+          - pattern: new $NS.Wallet(...)
+    paths:
+      include: ['/apps/', '/packages/', '/scripts/']
+
+  - id: no-secret-in-env
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Segredo lido de variável de ambiente. Chaves, mnemônicos e segredos não passam por
+      process.env: use KMS (assinatura) ou Secrets Manager (credenciais, lidas em runtime).
+    metadata:
+      category: security
+    patterns:
+      - pattern: process.env.$VAR
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: (?i).*(PRIVATE_?KEY|MNEMONIC|SEED_?PHRASE|SECRET_?KEY).*
+    paths:
+      include: ['/apps/', '/packages/', '/scripts/']
