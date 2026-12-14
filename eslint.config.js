@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/cdk.out/**', 'coverage/**', '**/node_modules/**', 'dist/**', '.semgrep/**'] },
+  { ignores: ['**/cdk.out/**', 'coverage/**', '**/node_modules/**', '**/dist/**', '.semgrep/**'] },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
@@ -18,6 +18,12 @@ export default tseslint.config(
       // CDK constructs are instantiated for their side effects (`new Stack(app, ...)`).
       'no-new': 'off',
       '@typescript-eslint/consistent-type-imports': 'error',
+    },
+  },
+  {
+    files: ['apps/web/**/*.ts'],
+    languageOptions: {
+      globals: globals.browser,
     },
   },
   { files: ['**/*.js'], ...tseslint.configs.disableTypeChecked },

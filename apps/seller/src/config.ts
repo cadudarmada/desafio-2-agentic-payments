@@ -15,6 +15,9 @@ const sellerConfigSchema = z.object({
       'X402_FACILITATOR_URL must use http or https protocol',
     ),
   port: z.coerce.number().int().min(1).max(65_535),
+  catalogTableName: z.string().min(1).optional(),
+  cognitoUserPoolId: z.string().min(1).optional(),
+  cognitoClientId: z.string().min(1).optional(),
 });
 
 export type SellerConfig = z.infer<typeof sellerConfigSchema>;
@@ -35,11 +38,17 @@ export function loadSellerConfig(
   const rawNetwork = nonEmpty(env.X402_NETWORK) ?? BASE_SEPOLIA_NETWORK;
   const rawFacilitatorUrl = nonEmpty(env.X402_FACILITATOR_URL) ?? DEFAULT_FACILITATOR_URL;
   const rawPort = nonEmpty(env.PORT) ?? String(DEFAULT_SELLER_PORT);
+  const catalogTableName = nonEmpty(env.CATALOG_TABLE_NAME);
+  const cognitoUserPoolId = nonEmpty(env.COGNITO_USER_POOL_ID);
+  const cognitoClientId = nonEmpty(env.COGNITO_CLIENT_ID) ?? nonEmpty(env.COGNITO_APP_CLIENT_ID);
 
   return sellerConfigSchema.parse({
     payTo: rawPayTo,
     network: rawNetwork,
     facilitatorUrl: rawFacilitatorUrl,
     port: rawPort,
+    ...(catalogTableName !== undefined ? { catalogTableName } : {}),
+    ...(cognitoUserPoolId !== undefined ? { cognitoUserPoolId } : {}),
+    ...(cognitoClientId !== undefined ? { cognitoClientId } : {}),
   });
 }

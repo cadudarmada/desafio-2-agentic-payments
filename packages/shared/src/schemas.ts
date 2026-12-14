@@ -275,3 +275,37 @@ export const taskStatusResponseSchema = z.object({
   updatedAt: isoDatetimeSchema,
 });
 export type TaskStatusResponse = z.infer<typeof taskStatusResponseSchema>;
+
+// --- Catálogo de lojas promocionais extras: GET/POST /catalogo/lojas ---
+
+export const PROMOTIONAL_STORE_IDS = ['loja-promo-c', 'loja-promo-d'] as const;
+
+export const promotionalStoreIdSchema = z.enum(PROMOTIONAL_STORE_IDS);
+export type PromotionalStoreId = z.infer<typeof promotionalStoreIdSchema>;
+
+export const promotionalStoreSummarySchema = z
+  .object({
+    storeId: promotionalStoreIdSchema,
+    storeName: z.string().min(1),
+    badge: z.string().min(1),
+    advantage: z.string().min(1),
+    enabled: z.boolean(),
+  })
+  .strict();
+export type PromotionalStoreSummary = z.infer<typeof promotionalStoreSummarySchema>;
+
+export const catalogStoresResponseSchema = z
+  .object({
+    enabledStoreIds: z.array(promotionalStoreIdSchema),
+    stores: z.array(promotionalStoreSummarySchema),
+    updatedAt: isoDatetimeSchema,
+  })
+  .strict();
+export type CatalogStoresResponse = z.infer<typeof catalogStoresResponseSchema>;
+
+export const updateCatalogStoresRequestSchema = z
+  .object({
+    enabledStoreIds: z.array(promotionalStoreIdSchema),
+  })
+  .strict();
+export type UpdateCatalogStoresRequest = z.infer<typeof updateCatalogStoresRequestSchema>;

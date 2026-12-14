@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
@@ -23,6 +23,7 @@
     "packages/*/test",
     "apps/*/src",
     "apps/*/test",
+    "apps/*/vite.config.ts",
     "infra/bin",
     "infra/lib",
     "infra/test",

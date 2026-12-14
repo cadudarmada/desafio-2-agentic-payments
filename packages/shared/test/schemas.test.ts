@@ -7,6 +7,7 @@ import {
   aggregatorCouponsResponseSchema,
   applicableCouponsRequestSchema,
   applicableCouponsResponseSchema,
+  catalogStoresResponseSchema,
   createTaskAcceptedResponseSchema,
   createTaskRequestSchema,
   offersResponseSchema,
@@ -16,6 +17,7 @@ import {
   shippingQuotesRequestSchema,
   shippingQuotesResponseSchema,
   taskStatusResponseSchema,
+  updateCatalogStoresRequestSchema,
 } from '../src/schemas.js';
 
 const TEST_PAY_TO = '0x1111111111111111111111111111111111111111';
@@ -41,6 +43,55 @@ describe('offersResponseSchema', () => {
       freeListings: [],
     });
     expect(result.success).toBe(false);
+  });
+
+  it('validates strict promotional catalog store schemas (GET/POST /catalogo/lojas)', () => {
+    const req = updateCatalogStoresRequestSchema.parse({
+      enabledStoreIds: ['loja-promo-c'],
+    });
+    expect(req.enabledStoreIds).toEqual(['loja-promo-c']);
+
+    expect(
+      updateCatalogStoresRequestSchema.safeParse({
+        enabledStoreIds: ['loja-inexistente'],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updateCatalogStoresRequestSchema.safeParse({
+        enabledStoreIds: [],
+        extraField: true,
+      }).success,
+    ).toBe(false);
+
+    const res = catalogStoresResponseSchema.parse({
+      enabledStoreIds: ['loja-promo-d'],
+      stores: [
+        {
+          storeId: 'loja-promo-c',
+          storeName: 'Loja C — Oferta Relâmpago',
+          badge: 'Cupom RELAMPAGO45',
+          advantage: 'Desconto de R$ 45',
+          enabled: false,
+        },
+        {
+          storeId: 'loja-promo-d',
+          storeName: 'Loja D — Frete Grátis',
+          badge: 'Preço Competitivo',
+          advantage: 'Frete grátis a R$ 189',
+          enabled: true,
+        },
+      ],
+      updatedAt: TEST_TIMESTAMP,
+    });
+    expect(res.stores).toHaveLength(2);
+
+    expect(
+      catalogStoresResponseSchema.safeParse({
+        ...res,
+        leakedSecret: 'nope',
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -243,5 +294,54 @@ describe('task and payment decision schemas', () => {
       authorization: 'Bearer secret-jwt',
     });
     expect(result.success).toBe(false);
+  });
+
+  it('validates strict promotional catalog store schemas (GET/POST /catalogo/lojas)', () => {
+    const req = updateCatalogStoresRequestSchema.parse({
+      enabledStoreIds: ['loja-promo-c'],
+    });
+    expect(req.enabledStoreIds).toEqual(['loja-promo-c']);
+
+    expect(
+      updateCatalogStoresRequestSchema.safeParse({
+        enabledStoreIds: ['loja-inexistente'],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updateCatalogStoresRequestSchema.safeParse({
+        enabledStoreIds: [],
+        extraField: true,
+      }).success,
+    ).toBe(false);
+
+    const res = catalogStoresResponseSchema.parse({
+      enabledStoreIds: ['loja-promo-d'],
+      stores: [
+        {
+          storeId: 'loja-promo-c',
+          storeName: 'Loja C — Oferta Relâmpago',
+          badge: 'Cupom RELAMPAGO45',
+          advantage: 'Desconto de R$ 45',
+          enabled: false,
+        },
+        {
+          storeId: 'loja-promo-d',
+          storeName: 'Loja D — Frete Grátis',
+          badge: 'Preço Competitivo',
+          advantage: 'Frete grátis a R$ 189',
+          enabled: true,
+        },
+      ],
+      updatedAt: TEST_TIMESTAMP,
+    });
+    expect(res.stores).toHaveLength(2);
+
+    expect(
+      catalogStoresResponseSchema.safeParse({
+        ...res,
+        leakedSecret: 'nope',
+      }).success,
+    ).toBe(false);
   });
 });
