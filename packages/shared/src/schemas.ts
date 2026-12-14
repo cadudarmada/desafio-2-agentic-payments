@@ -35,7 +35,7 @@ export const txHashSchema = z
   .string()
   .regex(/^0x[a-fA-F0-9]{64}$/, 'Expected 32-byte hex transaction hash');
 
-export const isoDatetimeSchema = z.string().datetime({ offset: true });
+export const isoDatetimeSchema = z.iso.datetime({ offset: true });
 
 export const usdcDecimalSchema = z
   .string()
@@ -143,7 +143,7 @@ export const applicableCouponsResponseSchema = z
     updatedAt: isoDatetimeSchema,
   })
   .refine((data) => data.basePriceCents - data.discountCents === data.subtotalCents, {
-    message: 'subtotalCents must equal basePriceCents minus discountCents',
+    error: 'subtotalCents must equal basePriceCents minus discountCents',
     path: ['subtotalCents'],
   });
 export type ApplicableCouponsResponse = z.infer<typeof applicableCouponsResponseSchema>;
