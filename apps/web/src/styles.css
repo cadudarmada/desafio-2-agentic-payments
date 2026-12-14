@@ -36,6 +36,54 @@ body {
   flex-direction: column;
 }
 
+.login-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.login-card {
+  max-width: 460px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 2rem;
+}
+
+.login-title {
+  margin: 0;
+  font-size: 1.45rem;
+}
+
+.login-description {
+  margin: 0;
+}
+
+.login-alert {
+  width: 100%;
+}
+
+.login-btn {
+  width: 100%;
+  padding: 0.7rem 1rem;
+  font-size: 0.95rem;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.snapshot-row {
+  margin: 0.55rem 0 0.25rem;
+}
+
 .topbar {
   display: flex;
   justify-content: space-between;
@@ -56,6 +104,33 @@ body {
   align-items: center;
   gap: 0.75rem;
   flex-wrap: wrap;
+}
+
+.wallet-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.6rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+.wallet-address {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+}
+
+.wallet-balance-text {
+  font-weight: 600;
+  color: var(--text);
+  margin: 0;
+}
+
+.btn-compact {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.76rem;
 }
 
 .pill {
@@ -306,4 +381,41 @@ input[type='text'] {
 
 .tx-link:hover {
   text-decoration: underline;
+}
+
+.answer-content {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.answer-heading {
+  margin: 0.65rem 0 0.35rem;
+  font-size: 0.95rem;
+  color: var(--accent);
+}
+
+.answer-heading:first-child,
+.answer-paragraph:first-child {
+  margin-top: 0;
+}
+
+.answer-paragraph {
+  margin: 0.45rem 0;
+}
+
+.answer-paragraph:last-child,
+.answer-list:last-child {
+  margin-bottom: 0;
+}
+
+.answer-list {
+  margin: 0.4rem 0 0.65rem;
+  padding-left: 1.25rem;
+}
+
+.answer-list li {
+  margin: 0.25rem 0;
 }

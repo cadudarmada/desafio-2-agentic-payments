@@ -284,6 +284,7 @@ export class AppStack extends Stack {
         TASKS_TABLE_NAME: this.tasksTable.tableName,
         PAYMENT_DECISIONS_TABLE_NAME: this.paymentDecisionsTable.tableName,
         BUYER_WORKER_FUNCTION_NAME: this.buyerWorkerFunction.functionName,
+        BUYER_KMS_KEY_ARN: this.buyerWalletKey.keyArn,
         COGNITO_USER_POOL_ID: this.userPool.userPoolId,
         COGNITO_APP_CLIENT_ID: this.userPoolClient.userPoolClientId,
         DEFAULT_BUDGET_USDC: this.stackConfig.defaultBudgetUsdc,
@@ -298,6 +299,13 @@ export class AppStack extends Stack {
       new iam.PolicyStatement({
         actions: ['lambda:InvokeFunction'],
         resources: [this.buyerWorkerFunction.functionArn],
+      }),
+    );
+    // Apenas leitura da chave pública para exibir endereço/saldo (nunca kms:Sign — regra 1)
+    buyerApiResources.role.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['kms:GetPublicKey'],
+        resources: [this.buyerWalletKey.keyArn],
       }),
     );
 
@@ -359,6 +367,13 @@ export class AppStack extends Stack {
 
     this.httpApi.addRoutes({
       path: '/tasks/{id}',
+      methods: [apigwv2.HttpMethod.GET],
+      integration: buyerApiIntegration,
+      authorizer: buyerAuthorizer,
+    });
+
+    this.httpApi.addRoutes({
+      path: '/wallet/balance',
       methods: [apigwv2.HttpMethod.GET],
       integration: buyerApiIntegration,
       authorizer: buyerAuthorizer,

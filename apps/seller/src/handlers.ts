@@ -2,8 +2,10 @@ import {
   APPLICABLE_COUPONS_FIXTURE,
   CATALOG_OFFERS_FIXTURE,
   FIXTURE_UPDATED_AT,
+  PRODUCT_SHIPPING_QUOTES_DELIVERY,
   PROMOTIONAL_APPLICABLE_COUPONS,
   PROMOTIONAL_FREE_LISTINGS,
+  PROMOTIONAL_PRODUCT_SHIPPING_QUOTES_DELIVERY,
   PROMOTIONAL_PUBLIC_COUPONS,
   PROMOTIONAL_SHIPPING_QUOTES_DELIVERY,
   PROMOTIONAL_SHIPPING_QUOTES_PICKUP,
@@ -193,9 +195,14 @@ export function handlePostShippingQuotes(
   const { cep, productId, storeIds, mode } = parsed.data;
   const activeSet = new Set<string>(enabledStoreIds);
   const baseSource =
-    mode === 'pickup' ? SHIPPING_QUOTES_PICKUP_FIXTURE : SHIPPING_QUOTES_DELIVERY_FIXTURE;
+    mode === 'pickup'
+      ? SHIPPING_QUOTES_PICKUP_FIXTURE
+      : (PRODUCT_SHIPPING_QUOTES_DELIVERY[productId] ?? SHIPPING_QUOTES_DELIVERY_FIXTURE);
   const promoSource =
-    mode === 'pickup' ? PROMOTIONAL_SHIPPING_QUOTES_PICKUP : PROMOTIONAL_SHIPPING_QUOTES_DELIVERY;
+    mode === 'pickup'
+      ? PROMOTIONAL_SHIPPING_QUOTES_PICKUP
+      : (PROMOTIONAL_PRODUCT_SHIPPING_QUOTES_DELIVERY[productId] ??
+        PROMOTIONAL_SHIPPING_QUOTES_DELIVERY);
   const combinedSource = [
     ...baseSource,
     ...promoSource.filter((quote) => activeSet.has(quote.storeId)),

@@ -5,6 +5,12 @@ import {
   FREE_DATA_ONLY_SCENARIO_FIXTURE,
   HEADPHONE_PRODUCT_ID,
   HEADPHONE_SCENARIO_FIXTURE,
+  KEYBOARD_PRODUCT_ID,
+  MOUSE_PRODUCT_ID,
+  PRODUCT_SHIPPING_QUOTES_DELIVERY,
+  PROMOTIONAL_APPLICABLE_COUPONS,
+  PROMOTIONAL_PRODUCT_SHIPPING_QUOTES_DELIVERY,
+  PROMOTIONAL_PUBLIC_COUPONS,
   PUBLIC_COUPONS_FIXTURE,
   SHIPPING_QUOTES_DELIVERY_FIXTURE,
   SHIPPING_QUOTES_PICKUP_FIXTURE,
@@ -100,5 +106,41 @@ describe('cenário de dados gratuitos suficientes (gasto zero)', () => {
     expect(cheapest?.storeId).toBe(expectedWinner.storeId);
     expect(cheapest?.basePriceCents).toBe(expectedWinner.totalCents);
     expect(expectedSpentUsdc).toBe('0');
+  });
+});
+
+describe('novos produtos do catálogo: Teclado Mecânico e Mouse Gamer', () => {
+  it('Teclado Mecânico: custo de entrega define a loja vencedora (base e promocional)', () => {
+    const couponA = APPLICABLE_COUPONS_FIXTURE[`loja-a:${KEYBOARD_PRODUCT_ID}`];
+    const couponB = APPLICABLE_COUPONS_FIXTURE[`loja-b:${KEYBOARD_PRODUCT_ID}`];
+    const quotesBase = PRODUCT_SHIPPING_QUOTES_DELIVERY[KEYBOARD_PRODUCT_ID] ?? [];
+    const shipA = quotesBase.find((q) => q.storeId === 'loja-a');
+    const shipB = quotesBase.find((q) => q.storeId === 'loja-b');
+
+    const totalA = (couponA?.subtotalCents ?? 0) + (shipA?.shippingCents ?? 0);
+    const totalB = (couponB?.subtotalCents ?? 0) + (shipB?.shippingCents ?? 0);
+    expect(totalA).toBe(32_000);
+    expect(totalB).toBe(33_700);
+    expect(totalA).toBeLessThan(totalB);
+
+    const promoD = PROMOTIONAL_APPLICABLE_COUPONS[`loja-promo-d:${KEYBOARD_PRODUCT_ID}`];
+    const promoQuotes = PROMOTIONAL_PRODUCT_SHIPPING_QUOTES_DELIVERY[KEYBOARD_PRODUCT_ID] ?? [];
+    const shipD = promoQuotes.find((q) => q.storeId === 'loja-promo-d');
+    expect((promoD?.subtotalCents ?? 0) + (shipD?.shippingCents ?? 0)).toBe(30_500);
+  });
+
+  it('Mouse Gamer: cupom promocional MOUSEPROMO65 na Loja C altera o vencedor', () => {
+    expect(PROMOTIONAL_PUBLIC_COUPONS.some((c) => c.code === 'MOUSEPROMO65')).toBe(true);
+
+    const couponA = APPLICABLE_COUPONS_FIXTURE[`loja-a:${MOUSE_PRODUCT_ID}`];
+    const promoC = PROMOTIONAL_APPLICABLE_COUPONS[`loja-promo-c:${MOUSE_PRODUCT_ID}`];
+    const promoQuotes = PROMOTIONAL_PRODUCT_SHIPPING_QUOTES_DELIVERY[MOUSE_PRODUCT_ID] ?? [];
+    const shipC = promoQuotes.find((q) => q.storeId === 'loja-promo-c');
+
+    const totalA = couponA?.subtotalCents ?? 0;
+    const totalC = (promoC?.subtotalCents ?? 0) + (shipC?.shippingCents ?? 0);
+    expect(totalA).toBe(25_000);
+    expect(totalC).toBe(21_500);
+    expect(totalC).toBeLessThan(totalA);
   });
 });

@@ -2,6 +2,8 @@ import {
   BASE_SEPOLIA_NETWORK,
   DEFAULT_DEMO_CEP,
   HEADPHONE_PRODUCT_ID,
+  KEYBOARD_PRODUCT_ID,
+  MOUSE_PRODUCT_ID,
   aggregatorCouponsResponseSchema,
   applicableCouponsResponseSchema,
   catalogStoresResponseSchema,
@@ -214,6 +216,29 @@ describe('Promotional catalog stores toggle & persistence', () => {
     const quotes = shippingQuotesResponseSchema.parse(await quotesRes.json());
     expect(quotes.quotes.find((q) => q.storeId === 'loja-promo-c')?.shippingCents).toBe(1_500);
     expect(quotes.quotes.find((q) => q.storeId === 'loja-promo-d')?.shippingCents).toBe(0);
+
+    // Teclado Mecânico: frete pesado na Loja B (R$ 42) vs frete grátis na Loja D (R$ 0)
+    const kbQuotesRes = await paidRequest(app, 'POST', '/entregas/cotacoes', {
+      cep: DEFAULT_DEMO_CEP,
+      productId: KEYBOARD_PRODUCT_ID,
+      storeIds: ['loja-a', 'loja-b', 'loja-promo-d'],
+      mode: 'delivery',
+    });
+    expect(kbQuotesRes.status).toBe(200);
+    const kbQuotes = shippingQuotesResponseSchema.parse(await kbQuotesRes.json());
+    expect(kbQuotes.quotes.find((q) => q.storeId === 'loja-b')?.shippingCents).toBe(4_200);
+    expect(kbQuotes.quotes.find((q) => q.storeId === 'loja-promo-d')?.shippingCents).toBe(0);
+
+    // Mouse Gamer: cupom promocional MOUSEPROMO65 na Loja C leva R$ 265 -> R$ 200
+    const mouseCouponRes = await paidRequest(app, 'POST', '/loja/cupons/aplicaveis', {
+      storeId: 'loja-promo-c',
+      productId: MOUSE_PRODUCT_ID,
+      basePriceCents: 26_500,
+    });
+    expect(mouseCouponRes.status).toBe(200);
+    const mouseCoupon = applicableCouponsResponseSchema.parse(await mouseCouponRes.json());
+    expect(mouseCoupon.appliedCouponCode).toBe('MOUSEPROMO65');
+    expect(mouseCoupon.subtotalCents).toBe(20_000);
   });
 
   it('rejects POST /catalogo/lojas with 401 when tokenVerifier is not configured', async () => {

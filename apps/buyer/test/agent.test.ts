@@ -127,7 +127,6 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
           }),
         () =>
           toolUseResponse('t3', 'cotar_entregas', {
-            cep: DEFAULT_DEMO_CEP,
             productId: HEADPHONE_PRODUCT_ID,
             storeIds: ['loja-a', 'loja-b'],
             mode,
@@ -221,8 +220,12 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
       sellerClient,
     });
 
-    // Prompt do sistema nunca contém teto numérico
+    // Prompt do sistema nunca contém teto numérico e orienta compras autônomas sem pedir CEP/permissão
     expect(BUYER_SYSTEM_PROMPT).not.toMatch(/0\.03|0\.05|0\.10/);
+    expect(BUYER_SYSTEM_PROMPT).toContain('couponMayApply: true');
+    expect(BUYER_SYSTEM_PROMPT).toContain('Nunca pare para pedir permissão');
+    expect(BUYER_SYSTEM_PROMPT).toContain('Nunca peça CEP');
+    expect(BUYER_SYSTEM_PROMPT).toContain('condição de preço máximo');
     expect(summary.answer).toContain('bloqueada');
     expect(signSpy).toHaveBeenCalledTimes(1);
 

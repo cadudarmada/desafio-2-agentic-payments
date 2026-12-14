@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DEMO_CEP,
   aggregatorCouponsQuerySchema,
   aggregatorCouponsResponseSchema,
   applicableCouponsRequestSchema,
@@ -35,13 +36,15 @@ export interface RunBuyerAgentParams {
  * REGRA 6 (AGENTS.md): nunca menciona nem recebe teto ou saldo restante.
  */
 export const BUYER_SYSTEM_PROMPT = [
-  'Você é um agente de compras econômico que responde onde comprar um produto mais barato.',
+  'Você é um agente de compras econômico e autônomo que descobre onde um produto sai mais barato.',
   'Regras obrigatórias de operação:',
   '1. Sempre chame primeiro a ferramenta gratuita `consultar_ofertas` para ler preços base, condições gratuitas e custos das rotas pagas.',
-  '2. Se os dados gratuitos já forem suficientes para responder com certeza (preço fechado, frete já conhecido e sem cupons aplicáveis), responda imediatamente sem usar ferramentas pagas.',
-  '3. Quando precisar de dados pagos, escolha a consulta de maior valor esperado por custo (ex.: validar cupom aplicável na loja e cotar entrega/retirada).',
-  '4. Se uma consulta paga for bloqueada (`approved: false`), respeite o bloqueio e conclua a resposta com os dados disponíveis, explicando o que não pôde ser consultado.',
-  '5. Ao finalizar, chame a ferramenta `finalizar_resposta` com a decisão final, loja vencedora, total em centavos e quais dados pagos alteraram a resposta.',
+  '2. Se os dados gratuitos já forem suficientes para responder com certeza (todas as opções têm frete grátis confirmado e `couponMayApply: false`), responda imediatamente sem chamar ferramentas pagas.',
+  '3. Quando uma oferta gratuita indicar cupom potencialmente aplicável (`couponMayApply: true`) ou exigir cotação de entrega (`freeShipping: false` em pedidos com entrega), consulte autonomamente os endpoints pagos necessários (`consultar_cupom_aplicavel`, `cotar_entregas` e, se útil, `consultar_cupons_publicos`). Nunca pare para pedir permissão ao usuário antes de pagar: a guarda de orçamento do backend autoriza ou bloqueia cada pagamento automaticamente.',
+  '4. Nunca peça CEP, endereço ou dados pessoais ao usuário: chame `cotar_entregas` diretamente com `productId`, `storeIds` e `mode` (`delivery` ou `pickup`), pois o sistema resolve a entrega automaticamente.',
+  '5. Se uma consulta paga for bloqueada (`approved: false`), respeite o bloqueio sem insistir e conclua com os dados já coletados, informando claramente o que não pôde ser consultado.',
+  '6. Quando o pedido estipular uma condição de preço máximo ou preço alvo (ex.: "abaixo de R$ 175,00" ou "até R$ 200,00"), compare rigorosamente o preço total líquido (após desconto + entrega/retirada) com essa condição. Se nenhuma loja atender ao critério, declare claramente que nenhuma opção atendeu à condição de preço (use `winningStoreId: null` e `winningTotalCents: null`) e informe a opção mais próxima encontrada.',
+  '7. Ao finalizar, chame `finalizar_resposta` com uma resposta direta, objetiva e limpa: apresente apenas a comparação final com preços líquidos já descontados em reais (ex.: R$ 200,00, nunca repita valores em centavos entre parênteses) e declare claramente qual loja venceu e por quê (ou por que nenhuma atendeu à condição de preço).',
 ].join('\n');
 
 /** Ferramentas expostas ao modelo (nenhuma aceita teto/orçamento como parâmetro). */
@@ -100,17 +103,16 @@ const AGENT_TOOLS: Tool[] = [
     toolSpec: {
       name: 'cotar_entregas',
       description:
-        'Consulta paga (POST /entregas/cotacoes) que calcula frete e prazo por CEP para entrega ou retirada.',
+        'Consulta paga (POST /entregas/cotacoes) que calcula frete e prazo para entrega ou retirada.',
       inputSchema: {
         json: {
           type: 'object',
           properties: {
-            cep: { type: 'string' },
             productId: { type: 'string' },
             storeIds: { type: 'array', items: { type: 'string' } },
             mode: { type: 'string', enum: ['delivery', 'pickup'] },
           },
-          required: ['cep', 'productId', 'storeIds'],
+          required: ['productId', 'storeIds'],
           additionalProperties: false,
         },
       },
@@ -213,7 +215,14 @@ async function executeToolCall(
   }
 
   if (name === 'cotar_entregas') {
-    const parsed = shippingQuotesRequestSchema.safeParse(input);
+    const rawShippingInput =
+      typeof input === 'object' && input !== null && !Array.isArray(input)
+        ? {
+            cep: DEFAULT_DEMO_CEP,
+            ...(input as Record<string, unknown>),
+          }
+        : input;
+    const parsed = shippingQuotesRequestSchema.safeParse(rawShippingInput);
     if (!parsed.success) {
       return { ok: false, payload: { ok: false, error: 'INVALID_TOOL_INPUT' } };
     }

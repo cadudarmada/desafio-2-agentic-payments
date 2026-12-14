@@ -309,3 +309,14 @@ export const updateCatalogStoresRequestSchema = z
   })
   .strict();
 export type UpdateCatalogStoresRequest = z.infer<typeof updateCatalogStoresRequestSchema>;
+
+// --- Saldo da carteira KMS do comprador: GET /wallet/balance ---
+
+export const walletBalanceResponseSchema = z
+  .object({
+    address: evmAddressSchema,
+    balanceUsdc: usdcDecimalSchema,
+    network: z.literal('base-sepolia'),
+  })
+  .strict();
+export type WalletBalanceResponse = z.infer<typeof walletBalanceResponseSchema>;
