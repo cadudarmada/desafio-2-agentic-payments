@@ -160,8 +160,8 @@ describe('AppStack infrastructure assertions', () => {
       AuthorizerType: 'JWT',
     });
 
-    // Rotas do buyer protegidas por JWT Cognito
-    for (const routeKey of ['POST /tasks', 'GET /tasks/{id}']) {
+    // Rotas autenticadas com JWT Cognito (buyer + toggle administrativo de lojas promocionais)
+    for (const routeKey of ['POST /tasks', 'GET /tasks/{id}', 'POST /catalogo/lojas']) {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
         RouteKey: routeKey,
         AuthorizationType: 'JWT',
@@ -173,6 +173,7 @@ describe('AppStack infrastructure assertions', () => {
     for (const routeKey of [
       'GET /health',
       'GET /ofertas',
+      'GET /catalogo/lojas',
       'GET /agregador/cupons',
       'POST /loja/cupons/aplicaveis',
       'POST /entregas/cotacoes',
@@ -204,6 +205,18 @@ describe('AppStack infrastructure assertions', () => {
         expect(key).not.toMatch(/(PRIVATE_?KEY|SECRET|MNEMONIC|PASSWORD|TOKEN)/i);
       }
     }
+
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({
+          SELLER_PAY_TO: DEFAULT_SELLER_PAY_TO,
+          X402_NETWORK: BASE_SEPOLIA_NETWORK,
+          CATALOG_TABLE_NAME: Match.anyValue(),
+          COGNITO_USER_POOL_ID: Match.anyValue(),
+          COGNITO_CLIENT_ID: Match.anyValue(),
+        }),
+      },
+    });
 
     template.hasResourceProperties('AWS::Lambda::Function', {
       Environment: {

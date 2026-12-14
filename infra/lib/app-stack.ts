@@ -202,9 +202,13 @@ export class AppStack extends Stack {
         SELLER_PAY_TO: this.stackConfig.sellerPayTo,
         X402_NETWORK: BASE_SEPOLIA_NETWORK,
         X402_FACILITATOR_URL: this.stackConfig.facilitatorUrl,
+        CATALOG_TABLE_NAME: this.tasksTable.tableName,
+        COGNITO_USER_POOL_ID: this.userPool.userPoolId,
+        COGNITO_CLIENT_ID: this.userPoolClient.userPoolClientId,
       },
     });
     this.acknowledgeNode24Runtime(this.sellerFunction);
+    this.tasksTable.grantReadWriteData(sellerResources.role);
 
     const buyerWorkerResources = this.createLambdaRoleAndLogs('BuyerWorker');
     this.buyerWorkerFunction = new NodejsFunction(this, 'BuyerWorkerFunction', {
@@ -318,6 +322,7 @@ export class AppStack extends Stack {
     }[] = [
       { path: '/health', method: apigwv2.HttpMethod.GET },
       { path: '/ofertas', method: apigwv2.HttpMethod.GET },
+      { path: '/catalogo/lojas', method: apigwv2.HttpMethod.GET },
       { path: '/agregador/cupons', method: apigwv2.HttpMethod.GET },
       { path: '/loja/cupons/aplicaveis', method: apigwv2.HttpMethod.POST },
       { path: '/entregas/cotacoes', method: apigwv2.HttpMethod.POST },
@@ -333,10 +338,17 @@ export class AppStack extends Stack {
         Validations.of(route).acknowledge({
           id: 'AwsSolutions::AwsSolutions-APIG4',
           reason:
-            'Seller catalog (/ofertas) and x402 v2 paid routes intentionally do not use Cognito authorization (AGENTS.md rule 12).',
+            'Seller public catalog (/ofertas, GET /catalogo/lojas) and x402 v2 paid routes intentionally do not use Cognito authorization (AGENTS.md rule 12).',
         });
       }
     }
+
+    this.httpApi.addRoutes({
+      path: '/catalogo/lojas',
+      methods: [apigwv2.HttpMethod.POST],
+      integration: sellerIntegration,
+      authorizer: buyerAuthorizer,
+    });
 
     this.httpApi.addRoutes({
       path: '/tasks',
