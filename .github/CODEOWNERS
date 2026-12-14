@@ -1,0 +1,14 @@
+# Quem precisa aprovar mudanças, por pasta (aplicado pelo ruleset `main`).
+
+*                        @cadudarmada
+
+# Infra: IAM, KMS, Cognito. Qualquer mudança aqui é sensível.
+/infra/                  @cadudarmada
+
+# A pipeline é superfície de ataque: workflows, regras e exceções.
+/.github/                @cadudarmada
+/.semgrep/               @cadudarmada
+/.pre-commit-config.yaml @cadudarmada
+
+# Guarda de orçamento e signer: onde o dinheiro (de teste) se decide.
+/apps/buyer/             @cadudarmada

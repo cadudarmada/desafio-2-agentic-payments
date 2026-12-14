@@ -1,0 +1,11 @@
+node_modules
+cdk.out
+coverage
+dist
+package-lock.json
+.semgrep
+.github
+docs
+*.md
+*.yml
+*.yaml
