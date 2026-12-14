@@ -14,6 +14,7 @@ describe('DynamoBuyerRepository', () => {
   it('creates tasks, retrieves status with decisions, completes and fails tasks', async () => {
     const storedTask = {
       taskId: 'task-1',
+      ownerSub: 'sub-user-1',
       task: 'Onde o fone sai mais barato?',
       status: 'running',
       taskBudgetUnits: 50_000,
@@ -66,12 +67,16 @@ describe('DynamoBuyerRepository', () => {
 
     const created = await repo.createTask({
       taskId: 'task-1',
+      ownerSub: 'sub-user-1',
       task: 'Onde o fone sai mais barato?',
       taskBudgetUnits: 50_000n,
       createdAt: NOW,
     });
     expect(created.status).toBe('running');
+    expect(created.ownerSub).toBe('sub-user-1');
     expect(created.taskBudgetUnits).toBe(50_000n);
+    const loadedRecord = await repo.getTaskRecord('task-1');
+    expect(loadedRecord?.ownerSub).toBe('sub-user-1');
 
     expect(await repo.getTaskStatus('missing')).toBeNull();
 

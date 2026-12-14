@@ -4,9 +4,15 @@ import {
   aggregatorCouponsResponseSchema,
   applicableCouponsRequestSchema,
   applicableCouponsResponseSchema,
+  formatBrlFromCents,
+  parseBrlToCents,
   shippingQuotesRequestSchema,
   shippingQuotesResponseSchema,
   taskResultSummarySchema,
+  type ApplicableCouponsResponse,
+  type FulfillmentMode,
+  type OffersResponse,
+  type ShippingQuote,
   type TaskResultSummary,
 } from '@agentic-shop/shared';
 import {
@@ -139,6 +145,298 @@ const AGENT_TOOLS: Tool[] = [
   },
 ];
 
+export interface PriceConstraint {
+  readonly maxPriceCents: number;
+  readonly strict: boolean;
+}
+
+export interface AgentToolEvidence {
+  offers: OffersResponse | null;
+  readonly applicableCoupons: Map<string, ApplicableCouponsResponse>;
+  readonly shippingQuotes: Map<string, ShippingQuote>;
+  readonly quotedProductIds: Set<string>;
+  shippingMode: FulfillmentMode | null;
+}
+
+interface ConfirmedStoreOffer {
+  readonly storeId: string;
+  readonly storeName: string;
+  readonly subtotalCents: number;
+  readonly shippingCents: number;
+  readonly totalCents: number;
+  readonly couponCode: string | null;
+}
+
+const STRICT_PRICE_PATTERNS: readonly RegExp[] = [
+  /(?:abaixo de|menor que|menor do que|menos de|<)\s*r\$\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)/i,
+  /(?:abaixo de|menor que|menor do que|menos de|<)\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)\s*reais\b/i,
+];
+
+const INCLUSIVE_PRICE_PATTERNS: readonly RegExp[] = [
+  /(?:at[eé]|no m[aá]ximo|m[aá]ximo de|pre[cç]o m[aá]ximo(?: de)?|<=)\s*r\$\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)/i,
+  /(?:at[eé]|no m[aá]ximo|m[aá]ximo de|pre[cç]o m[aá]ximo(?: de)?|<=)\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)\s*reais\b/i,
+];
+
+function normalizeText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function parseBrazilianAmountToCents(raw: string): number {
+  const withoutThousands = raw.replaceAll('.', '');
+  return parseBrlToCents(withoutThousands);
+}
+
+/**
+ * Extrai condição de preço máximo em reais (BRL) do pedido do usuário (nunca orçamento USDC).
+ */
+export function extractPriceConstraint(userTask: string): PriceConstraint | null {
+  const normalizedSpaces = userTask.replace(/\s+/g, ' ').trim();
+
+  for (const pattern of STRICT_PRICE_PATTERNS) {
+    const match = pattern.exec(normalizedSpaces);
+    if (match?.[1] !== undefined) {
+      return { maxPriceCents: parseBrazilianAmountToCents(match[1]), strict: true };
+    }
+  }
+
+  for (const pattern of INCLUSIVE_PRICE_PATTERNS) {
+    const match = pattern.exec(normalizedSpaces);
+    if (match?.[1] !== undefined) {
+      return { maxPriceCents: parseBrazilianAmountToCents(match[1]), strict: false };
+    }
+  }
+
+  return null;
+}
+
+function inferFulfillmentMode(userTask: string, evidence: AgentToolEvidence): FulfillmentMode {
+  if (evidence.shippingMode !== null) {
+    return evidence.shippingMode;
+  }
+  const normalized = normalizeText(userTask);
+  return /\b(?:retirada|retirar|pickup)\b/.test(normalized) ? 'pickup' : 'delivery';
+}
+
+function resolveTargetProductId(userTask: string, evidence: AgentToolEvidence): string | null {
+  if (evidence.quotedProductIds.size === 1) {
+    const [singleProductId] = evidence.quotedProductIds;
+    if (singleProductId !== undefined) {
+      return singleProductId;
+    }
+  }
+
+  if (!evidence.offers) {
+    return null;
+  }
+
+  const normalizedTask = normalizeText(userTask);
+  const uniqueProducts = new Map<string, string>();
+  for (const listing of evidence.offers.freeListings) {
+    if (!uniqueProducts.has(listing.productId)) {
+      uniqueProducts.set(listing.productId, listing.productName);
+    }
+  }
+
+  for (const productId of uniqueProducts.keys()) {
+    if (normalizedTask.includes(normalizeText(productId))) {
+      return productId;
+    }
+  }
+
+  let bestProductId: string | null = null;
+  let bestScore = 0;
+
+  for (const [productId, productName] of uniqueProducts.entries()) {
+    const tokens = normalizeText(productName)
+      .split(/[^a-z0-9-]+/)
+      .filter((token) => token.length >= 4);
+    let score = 0;
+    for (const token of tokens) {
+      if (normalizedTask.includes(token)) {
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestProductId = productId;
+    }
+  }
+
+  return bestProductId;
+}
+
+function buildDeterministicAnswer(params: {
+  readonly mode: FulfillmentMode;
+  readonly constraint: PriceConstraint | null;
+  readonly confirmedOffers: readonly ConfirmedStoreOffer[];
+  readonly winner: ConfirmedStoreOffer | null;
+}): string {
+  const modeLabel = params.mode === 'pickup' ? 'retirada' : 'entrega';
+  const comparisonLines = params.confirmedOffers.map((offer) => {
+    const couponSuffix = offer.couponCode ? ` (cupom ${offer.couponCode})` : '';
+    const shippingLabel =
+      offer.shippingCents === 0
+        ? params.mode === 'pickup'
+          ? 'retirada grátis'
+          : 'frete grátis'
+        : `frete ${formatBrlFromCents(offer.shippingCents)}`;
+    return `- **${offer.storeName}**: ${formatBrlFromCents(offer.totalCents)} (${formatBrlFromCents(offer.subtotalCents)}${couponSuffix} + ${shippingLabel})`;
+  });
+
+  if (params.constraint !== null && params.winner === null) {
+    const opLabel = params.constraint.strict ? 'abaixo de' : 'até';
+    const limitLabel = formatBrlFromCents(params.constraint.maxPriceCents);
+    const closest = params.confirmedOffers[0];
+    const lines = [
+      `Nenhuma loja atendeu à condição de preço (${opLabel} ${limitLabel}) para ${modeLabel}.`,
+    ];
+    if (closest) {
+      lines.push(
+        `A opção confirmada mais próxima foi **${closest.storeName}** por **${formatBrlFromCents(closest.totalCents)}**.`,
+      );
+    }
+    if (comparisonLines.length > 0) {
+      lines.push('', ...comparisonLines);
+    }
+    return lines.join('\n');
+  }
+
+  if (params.winner !== null) {
+    const lines = [
+      `**${params.winner.storeName}** vence com o menor total confirmado para ${modeLabel}: **${formatBrlFromCents(params.winner.totalCents)}**.`,
+    ];
+    if (comparisonLines.length > 0) {
+      lines.push('', ...comparisonLines);
+    }
+    return lines.join('\n');
+  }
+
+  return 'Não foi possível confirmar o preço total de nenhuma oferta com os dados coletados.';
+}
+
+/**
+ * Reconcilia deterministicamente o resultado final com os dados reais das ferramentas,
+ * impedindo que o LLM invente totais, escolha o vencedor errado ou burle o preço máximo.
+ */
+export function reconcileResultWithEvidence(
+  userTask: string,
+  evidence: AgentToolEvidence,
+  candidate: TaskResultSummary,
+  isPlainTextFallback: boolean,
+): TaskResultSummary {
+  const constraint = extractPriceConstraint(userTask);
+
+  // Sem consulta ao catálogo via ferramenta, nunca aceitar decisão de compra ou condição de preço do LLM
+  if (!evidence.offers) {
+    if (constraint !== null) {
+      const opLabel = constraint.strict ? 'abaixo de' : 'até';
+      return taskResultSummarySchema.parse({
+        answer: `Nenhuma loja pôde ser confirmada dentro da condição de preço (${opLabel} ${formatBrlFromCents(constraint.maxPriceCents)}) sem consulta verificada ao catálogo.`,
+        winningStoreId: null,
+        winningTotalCents: null,
+        paidDataImpact: [],
+      });
+    }
+    return taskResultSummarySchema.parse({
+      answer: candidate.answer,
+      winningStoreId: null,
+      winningTotalCents: null,
+      paidDataImpact: candidate.paidDataImpact,
+    });
+  }
+
+  const mode = inferFulfillmentMode(userTask, evidence);
+  const targetProductId = resolveTargetProductId(userTask, evidence);
+
+  if (targetProductId === null) {
+    if (constraint !== null) {
+      const opLabel = constraint.strict ? 'abaixo de' : 'até';
+      return taskResultSummarySchema.parse({
+        answer: `Nenhuma oferta verificada do catálogo atendeu à condição de preço (${opLabel} ${formatBrlFromCents(constraint.maxPriceCents)}).`,
+        winningStoreId: null,
+        winningTotalCents: null,
+        paidDataImpact: candidate.paidDataImpact,
+      });
+    }
+    return taskResultSummarySchema.parse({
+      answer: candidate.answer,
+      winningStoreId: null,
+      winningTotalCents: null,
+      paidDataImpact: candidate.paidDataImpact,
+    });
+  }
+
+  const confirmedOffers: ConfirmedStoreOffer[] = [];
+  for (const listing of evidence.offers.freeListings) {
+    if (listing.productId !== targetProductId) continue;
+
+    const key = `${listing.productId}:${listing.storeId}`;
+    const coupon = evidence.applicableCoupons.get(key);
+    const subtotalCents = coupon ? coupon.subtotalCents : listing.basePriceCents;
+    const quote = evidence.shippingQuotes.get(key);
+
+    let shippingCents: number | null;
+    if (mode === 'pickup') {
+      if (!listing.pickupAvailable) {
+        shippingCents = null;
+      } else if (quote?.mode === 'pickup') {
+        shippingCents = quote.pickupCents;
+      } else {
+        shippingCents = listing.pickupPriceCents;
+      }
+    } else if (listing.freeShipping) {
+      shippingCents = 0;
+    } else if (quote?.mode === 'delivery') {
+      shippingCents = quote.shippingCents;
+    } else {
+      shippingCents = null;
+    }
+
+    if (shippingCents !== null) {
+      confirmedOffers.push({
+        storeId: listing.storeId,
+        storeName: listing.storeName,
+        subtotalCents,
+        shippingCents,
+        totalCents: subtotalCents + shippingCents,
+        couponCode: coupon?.appliedCouponCode ?? null,
+      });
+    }
+  }
+
+  confirmedOffers.sort((a, b) => a.totalCents - b.totalCents || a.storeId.localeCompare(b.storeId));
+
+  const qualifying =
+    constraint !== null
+      ? confirmedOffers.filter((offer) =>
+          constraint.strict
+            ? offer.totalCents < constraint.maxPriceCents
+            : offer.totalCents <= constraint.maxPriceCents,
+        )
+      : confirmedOffers;
+
+  const winner = qualifying[0] ?? null;
+  const expectedStoreId = winner?.storeId ?? null;
+  const expectedTotalCents = winner?.totalCents ?? null;
+
+  const llmDisagreed =
+    candidate.winningStoreId !== expectedStoreId ||
+    candidate.winningTotalCents !== expectedTotalCents;
+  const shouldOverrideAnswer = llmDisagreed || (isPlainTextFallback && constraint !== null);
+
+  return taskResultSummarySchema.parse({
+    answer: shouldOverrideAnswer
+      ? buildDeterministicAnswer({ mode, constraint, confirmedOffers, winner })
+      : candidate.answer,
+    winningStoreId: expectedStoreId,
+    winningTotalCents: expectedTotalCents,
+    paidDataImpact: candidate.paidDataImpact,
+  });
+}
+
 function extractTextFromBlocks(blocks: readonly ContentBlock[]): string {
   return blocks
     .map((block) => ('text' in block && typeof block.text === 'string' ? block.text : ''))
@@ -153,6 +451,7 @@ async function executeToolCall(
   taskId: string,
   sellerClient: GuardedSellerClient,
   offerPrices: Map<string, string>,
+  evidence: AgentToolEvidence,
 ): Promise<{
   readonly ok: boolean;
   readonly payload: Record<string, unknown>;
@@ -160,6 +459,7 @@ async function executeToolCall(
 }> {
   if (name === 'consultar_ofertas') {
     const offers = await sellerClient.fetchOffers();
+    evidence.offers = offers;
     for (const endpoint of offers.paidEndpoints) {
       offerPrices.set(endpoint.route, endpoint.priceUsdc);
     }
@@ -206,6 +506,13 @@ async function executeToolCall(
       responseSchema: applicableCouponsResponseSchema,
       ...(expectedPriceUsdc !== undefined ? { expectedPriceUsdc } : {}),
     });
+    if (result.ok) {
+      evidence.applicableCoupons.set(
+        `${result.data.productId}:${result.data.storeId}`,
+        result.data,
+      );
+      evidence.quotedProductIds.add(result.data.productId);
+    }
     return {
       ok: result.ok,
       payload: result.ok
@@ -215,17 +522,19 @@ async function executeToolCall(
   }
 
   if (name === 'cotar_entregas') {
+    // Força DEFAULT_DEMO_CEP ignorando qualquer `cep` eventualmente enviado pelo modelo
     const rawShippingInput =
       typeof input === 'object' && input !== null && !Array.isArray(input)
         ? {
-            cep: DEFAULT_DEMO_CEP,
             ...(input as Record<string, unknown>),
+            cep: DEFAULT_DEMO_CEP,
           }
         : input;
     const parsed = shippingQuotesRequestSchema.safeParse(rawShippingInput);
     if (!parsed.success) {
       return { ok: false, payload: { ok: false, error: 'INVALID_TOOL_INPUT' } };
     }
+    evidence.shippingMode = parsed.data.mode;
     const expectedPriceUsdc = offerPrices.get('/entregas/cotacoes');
     const result = await sellerClient.callPaidEndpoint({
       taskId,
@@ -235,6 +544,12 @@ async function executeToolCall(
       responseSchema: shippingQuotesResponseSchema,
       ...(expectedPriceUsdc !== undefined ? { expectedPriceUsdc } : {}),
     });
+    if (result.ok) {
+      evidence.quotedProductIds.add(result.data.productId);
+      for (const quote of result.data.quotes) {
+        evidence.shippingQuotes.set(`${result.data.productId}:${quote.storeId}`, quote);
+      }
+    }
     return {
       ok: result.ok,
       payload: result.ok
@@ -256,11 +571,19 @@ async function executeToolCall(
 
 /**
  * Executa o loop agêntico direto na Amazon Bedrock Converse API.
- * O modelo escolhe o que consultar; a guarda determinística no `sellerClient` decide se pode pagar.
+ * O modelo escolhe o que consultar; a guarda determinística no `sellerClient` decide se pode pagar,
+ * e o cálculo final de totais/preço máximo é validado em código fora do LLM.
  */
 export async function runBuyerAgent(params: RunBuyerAgentParams): Promise<TaskResultSummary> {
   const maxTurns = params.maxTurns ?? 8;
   const offerPrices = new Map<string, string>();
+  const evidence: AgentToolEvidence = {
+    offers: null,
+    applicableCoupons: new Map(),
+    shippingQuotes: new Map(),
+    quotedProductIds: new Set(),
+    shippingMode: null,
+  };
   const messages: Message[] = [
     {
       role: 'user',
@@ -289,7 +612,7 @@ export async function runBuyerAgent(params: RunBuyerAgentParams): Promise<TaskRe
 
     if (toolUses.length === 0) {
       const answer = extractTextFromBlocks(blocks);
-      return taskResultSummarySchema.parse({
+      const plainCandidate = taskResultSummarySchema.parse({
         answer:
           answer.length > 0
             ? answer
@@ -298,6 +621,7 @@ export async function runBuyerAgent(params: RunBuyerAgentParams): Promise<TaskRe
         winningTotalCents: null,
         paidDataImpact: [],
       });
+      return reconcileResultWithEvidence(params.userTask, evidence, plainCandidate, true);
     }
 
     const toolResultBlocks: ContentBlock[] = [];
@@ -312,6 +636,7 @@ export async function runBuyerAgent(params: RunBuyerAgentParams): Promise<TaskRe
         params.taskId,
         params.sellerClient,
         offerPrices,
+        evidence,
       );
 
       if (exec.finalSummary) {
@@ -328,7 +653,7 @@ export async function runBuyerAgent(params: RunBuyerAgentParams): Promise<TaskRe
     }
 
     if (finalSummary) {
-      return finalSummary;
+      return reconcileResultWithEvidence(params.userTask, evidence, finalSummary, false);
     }
 
     messages.push({

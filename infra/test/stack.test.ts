@@ -15,6 +15,7 @@ interface PolicyStatementJson {
   Action?: string | string[];
   Effect?: string;
   Resource?: unknown;
+  Condition?: Record<string, unknown>;
 }
 
 interface IamPolicyResource {
@@ -113,6 +114,36 @@ describe('AppStack infrastructure assertions', () => {
     }
 
     expect(rolesWithKmsSign).toEqual([buyerWorkerRoleLogicalId]);
+  });
+
+  it('restricts SellerLambdaRole DynamoDB permissions exclusively to CATALOG#PROMO_STORES via LeadingKeys', () => {
+    const policies = template.findResources('AWS::IAM::Policy') as Record<
+      string,
+      IamPolicyResource
+    >;
+    const roles = template.findResources('AWS::IAM::Role');
+    const sellerRoleLogicalId = Object.keys(roles).find((key) =>
+      key.startsWith('SellerLambdaRole'),
+    );
+    expect(sellerRoleLogicalId).toBeDefined();
+
+    const sellerDynamoStatements = Object.values(policies)
+      .filter((policy) =>
+        (policy.Properties?.Roles ?? []).some((ref) => ref.Ref === sellerRoleLogicalId),
+      )
+      .flatMap((policy) => policy.Properties?.PolicyDocument?.Statement ?? [])
+      .filter((stmt) =>
+        asStringArray(stmt.Action).some((action) => action.startsWith('dynamodb:')),
+      );
+
+    expect(sellerDynamoStatements).toHaveLength(1);
+    const stmt = sellerDynamoStatements[0];
+    expect(asStringArray(stmt?.Action)).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem']);
+    expect(stmt?.Condition).toEqual({
+      'ForAllValues:StringEquals': {
+        'dynamodb:LeadingKeys': ['CATALOG#PROMO_STORES'],
+      },
+    });
   });
 
   it('configures Cognito User Pool with invite-only sign-up and SPA PKCE client without secret', () => {
@@ -275,8 +306,32 @@ describe('infra config helpers', () => {
     expect(config.bedrockModelId).toBe('global.anthropic.claude-haiku-4-5-20251001-v1:0');
     expect(config.cognitoDomainPrefix).toBe('agentic-shop-demo');
 
-    const envConfig = resolveStackConfig(new App(), {}, { SELLER_PAY_TO: DEFAULT_SELLER_PAY_TO });
-    expect(envConfig.sellerPayTo).toBe(DEFAULT_SELLER_PAY_TO);
+    expect(DEFAULT_SELLER_PAY_TO).toBe('0x52c963439183376b87E891D839527E714C935A66');
+
+    // SELLER_PAY_TO via variável de ambiente sobrescreve o contexto CDK
+    const customEnvAddr = '0x1111111111111111111111111111111111111111';
+    const envOverridesContext = resolveStackConfig(
+      new App({ context: { sellerPayTo: '0x2222222222222222222222222222222222222222' } }),
+      {},
+      { SELLER_PAY_TO: customEnvAddr },
+    );
+    expect(envOverridesContext.sellerPayTo).toBe(customEnvAddr);
+
+    // Endereços de queima (0x...dEaD / 0x000...000) falham o synth/deploy
+    expect(() =>
+      resolveStackConfig(
+        new App(),
+        { sellerPayTo: '0x000000000000000000000000000000000000dEaD' },
+        {},
+      ),
+    ).toThrow(/Forbidden burn\/zero address/);
+    expect(() =>
+      resolveStackConfig(
+        new App(),
+        { sellerPayTo: '0x0000000000000000000000000000000000000000' },
+        {},
+      ),
+    ).toThrow(/Forbidden burn\/zero address/);
 
     expect(() => resolveStackConfig(new App(), { sellerPayTo: 'bad' }, {})).toThrow();
     expect(() => resolveStackConfig(new App(), { webOrigin: '*' }, {})).toThrow();

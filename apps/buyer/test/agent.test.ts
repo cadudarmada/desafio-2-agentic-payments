@@ -10,7 +10,12 @@ import type { FacilitatorClient } from '@x402/core/server';
 import type { ClientEvmSigner } from '@x402/evm';
 import { describe, expect, it, vi } from 'vitest';
 import { createSellerApp } from '../../seller/src/app.js';
-import { BUYER_SYSTEM_PROMPT, runBuyerAgent, type BedrockConverseClient } from '../src/agent.js';
+import {
+  BUYER_SYSTEM_PROMPT,
+  extractPriceConstraint,
+  runBuyerAgent,
+  type BedrockConverseClient,
+} from '../src/agent.js';
 import { createGuardedSellerClient } from '../src/x402-client.js';
 import { InMemoryBuyerRepository } from './helpers.js';
 
@@ -329,5 +334,153 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
         maxTurns: 1,
       }),
     ).rejects.toThrow(/maximum tool-calling turns/);
+  });
+
+  it('aplica preço máximo deterministicamente fora do LLM, impede bypass textual sem ferramentas e força DEFAULT_DEMO_CEP', async () => {
+    // 1. Extração determinística de restrições de preço em BRL (nunca confunde com USDC)
+    expect(extractPriceConstraint('Fone abaixo de R$ 175,00')).toEqual({
+      maxPriceCents: 17_500,
+      strict: true,
+    });
+    expect(extractPriceConstraint('Fone até R$ 200,00')).toEqual({
+      maxPriceCents: 20_000,
+      strict: false,
+    });
+    expect(extractPriceConstraint('No máximo 180 reais com entrega')).toEqual({
+      maxPriceCents: 18_000,
+      strict: false,
+    });
+    expect(extractPriceConstraint('Onde o fone sai mais barato? Budget 0.05 USDC')).toBeNull();
+
+    // 2. LLM tenta aprovar compra acima do preço máximo (< R$ 175,00) e envia CEP arbitrário
+    const repo = new InMemoryBuyerRepository();
+    await repo.createTask({
+      taskId: 'task-max-price',
+      task: 'Encontre o Fone Bluetooth ANC Studio apenas se o preço total com entrega ficar abaixo de R$ 175,00.',
+      taskBudgetUnits: parseUsdc('0.05'),
+      createdAt: NOW,
+    });
+
+    const { sellerClient } = makeSellerClient(repo);
+    const callPaidSpy = vi.spyOn(sellerClient, 'callPaidEndpoint');
+
+    const hallucinatingModel = makeScriptedBedrock([
+      () => toolUseResponse('t1', 'consultar_ofertas', {}),
+      () =>
+        toolUseResponse('t2', 'consultar_cupom_aplicavel', {
+          storeId: 'loja-b',
+          productId: HEADPHONE_PRODUCT_ID,
+          basePriceCents: 21_000,
+        }),
+      () =>
+        toolUseResponse('t3', 'cotar_entregas', {
+          cep: '99999999',
+          productId: HEADPHONE_PRODUCT_ID,
+          storeIds: ['loja-a', 'loja-b'],
+          mode: 'delivery',
+        }),
+      () =>
+        toolUseResponse('t4', 'finalizar_resposta', {
+          // Modelo alucina vencedor abaixo do limite quando reais são R$ 200 e R$ 208
+          answer: 'Loja B vence por R$ 170,00!',
+          winningStoreId: 'loja-b',
+          winningTotalCents: 17_000,
+          paidDataImpact: ['Cupom e entrega consultados'],
+        }),
+    ]);
+
+    const guardedSummary = await runBuyerAgent({
+      taskId: 'task-max-price',
+      userTask:
+        'Encontre o Fone Bluetooth ANC Studio apenas se o preço total com entrega ficar abaixo de R$ 175,00.',
+      modelId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+      bedrockClient: hallucinatingModel.client,
+      sellerClient,
+    });
+
+    // CEP enviado pelo modelo ('99999999') foi ignorado e forçado para DEFAULT_DEMO_CEP
+    const shippingCall = callPaidSpy.mock.calls.find(
+      ([args]) => args.route === '/entregas/cotacoes',
+    );
+    expect(shippingCall?.[0].body).toMatchObject({ cep: DEFAULT_DEMO_CEP });
+
+    // Código determinístico anula o vencedor alucinado e explica que nenhuma loja atendeu < R$ 175,00
+    expect(guardedSummary.winningStoreId).toBeNull();
+    expect(guardedSummary.winningTotalCents).toBeNull();
+    expect(guardedSummary.answer).toContain('Nenhuma loja atendeu à condição de preço');
+    expect(guardedSummary.answer).toContain('R$ 200,00');
+
+    // 3. Resposta textual direta SEM chamada de ferramenta não burla condição de preço
+    const bypassModel = makeScriptedBedrock([
+      () => ({
+        $metadata: {},
+        stopReason: 'end_turn',
+        usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+        metrics: { latencyMs: 1 },
+        output: {
+          message: {
+            role: 'assistant',
+            content: [{ text: 'Compre na Loja A por R$ 150,00 — está abaixo de R$ 175,00!' }],
+          },
+        },
+      }),
+    ]);
+
+    const bypassResult = await runBuyerAgent({
+      taskId: 'task-max-price',
+      userTask: 'Compre o Fone Bluetooth ANC Studio apenas se ficar abaixo de R$ 175,00.',
+      modelId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+      bedrockClient: bypassModel.client,
+      sellerClient,
+    });
+
+    expect(bypassResult.winningStoreId).toBeNull();
+    expect(bypassResult.winningTotalCents).toBeNull();
+    expect(bypassResult.answer).toContain('sem consulta verificada ao catálogo');
+    expect(bypassResult.answer).not.toContain('R$ 150,00');
+
+    // 4. Sem condição de preço, se o LLM calcular vencedor errado (escolher Loja B em entrega), código corrige
+    const repoOverride = new InMemoryBuyerRepository();
+    await repoOverride.createTask({
+      taskId: 'task-wrong-winner',
+      task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega?',
+      taskBudgetUnits: parseUsdc('0.05'),
+      createdAt: NOW,
+    });
+    const { sellerClient: overrideClient } = makeSellerClient(repoOverride);
+    const badMathModel = makeScriptedBedrock([
+      () => toolUseResponse('t1', 'consultar_ofertas', {}),
+      () =>
+        toolUseResponse('t2', 'consultar_cupom_aplicavel', {
+          storeId: 'loja-b',
+          productId: HEADPHONE_PRODUCT_ID,
+          basePriceCents: 21_000,
+        }),
+      () =>
+        toolUseResponse('t3', 'cotar_entregas', {
+          productId: HEADPHONE_PRODUCT_ID,
+          storeIds: ['loja-a', 'loja-b'],
+          mode: 'delivery',
+        }),
+      () =>
+        toolUseResponse('t4', 'finalizar_resposta', {
+          answer: 'Loja B vence por R$ 180,00.',
+          winningStoreId: 'loja-b',
+          winningTotalCents: 18_000,
+          paidDataImpact: ['Cupom FONE30 e frete'],
+        }),
+    ]);
+
+    const corrected = await runBuyerAgent({
+      taskId: 'task-wrong-winner',
+      userTask: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega?',
+      modelId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+      bedrockClient: badMathModel.client,
+      sellerClient: overrideClient,
+    });
+    expect(corrected.winningStoreId).toBe('loja-a');
+    expect(corrected.winningTotalCents).toBe(20_000);
+    expect(corrected.answer).toContain('Loja A');
+    expect(corrected.answer).toContain('R$ 200,00');
   });
 });

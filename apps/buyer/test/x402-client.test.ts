@@ -442,4 +442,191 @@ describe('createGuardedSellerClient (integração com seller x402 v2)', () => {
     });
     expect(directRes.ok).toBe(true);
   });
+
+  it('keeps reservation pending (never releases) on HTTP 200 parse failure, persistence failure, or ambiguous post-send error', async () => {
+    const paymentRequiredHeader = encodePaymentRequiredHeader({
+      x402Version: 2,
+      resource: {
+        url: 'http://seller.local/entregas/cotacoes',
+        description: 'Cotações de entrega',
+        mimeType: 'application/json',
+      },
+      accepts: [
+        {
+          scheme: 'exact',
+          network: BASE_SEPOLIA_NETWORK,
+          amount: '20000',
+          asset: BASE_SEPOLIA_USDC_ASSET,
+          payTo: SELLER_PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: { name: 'USDC', version: '2' },
+        },
+      ],
+    });
+
+    // 1. Resposta 200 seguida de erro de parse do corpo -> reserva permanece pendente e saldo NÃO volta
+    const repoParseFail = new InMemoryBuyerRepository();
+    await repoParseFail.createTask({
+      taskId: 'task-parse-fail',
+      task: 'Fone',
+      taskBudgetUnits: parseUsdc('0.03'),
+      createdAt: NOW,
+    });
+    const releaseSpyParse = vi.spyOn(repoParseFail, 'releaseReservationAtomic');
+
+    let callIndex = 0;
+    const { signer: signer1 } = makeMockSigner();
+    const parseFailClient = createGuardedSellerClient({
+      sellerApiUrl: 'http://seller.local',
+      expectedPayTo: SELLER_PAY_TO,
+      maxGlobalBudgetUnits: parseUsdc('0.10'),
+      repository: repoParseFail,
+      signer: signer1,
+      fetchImpl: () => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return Promise.resolve(
+            new Response('{}', {
+              status: 402,
+              headers: { 'payment-required': paymentRequiredHeader },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response('{"unexpected":"payload"}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      },
+      now: () => NOW,
+    });
+
+    const parseRes = await parseFailClient.callPaidEndpoint({
+      taskId: 'task-parse-fail',
+      route: '/entregas/cotacoes',
+      method: 'POST',
+      body: { cep: DEFAULT_DEMO_CEP, productId: HEADPHONE_PRODUCT_ID, storeIds: ['loja-a'] },
+      expectedPriceUsdc: '0.02',
+      responseSchema: shippingQuotesResponseSchema,
+    });
+    expect(parseRes).toEqual({
+      ok: false,
+      feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+    });
+    expect(releaseSpyParse).not.toHaveBeenCalled();
+
+    const recordAfterParse = await repoParseFail.getTaskRecord('task-parse-fail');
+    expect(recordAfterParse?.pendingReservedUnits).toBe(20_000n);
+    expect(recordAfterParse?.confirmedSpentUnits).toBe(0n);
+
+    // Próxima chamada de 0.02 em teto de 0.03 deve ser bloqueada porque os 0.02 seguem reservados
+    callIndex = 0;
+    const followUp = await parseFailClient.callPaidEndpoint({
+      taskId: 'task-parse-fail',
+      route: '/entregas/cotacoes',
+      method: 'POST',
+      body: { cep: DEFAULT_DEMO_CEP, productId: HEADPHONE_PRODUCT_ID, storeIds: ['loja-a'] },
+      expectedPriceUsdc: '0.02',
+      responseSchema: shippingQuotesResponseSchema,
+    });
+    expect(followUp).toEqual({
+      ok: false,
+      feedback: { approved: false, reasonCode: 'BUDGET_EXCEEDED' },
+    });
+
+    // 2. Resposta 200 seguida de falha ao persistir confirmação -> reserva permanece pendente
+    const repoPersistFail = new InMemoryBuyerRepository();
+    await repoPersistFail.createTask({
+      taskId: 'task-persist-fail',
+      task: 'Fone',
+      taskBudgetUnits: parseUsdc('0.05'),
+      createdAt: NOW,
+    });
+    const releaseSpyPersist = vi.spyOn(repoPersistFail, 'releaseReservationAtomic');
+    vi.spyOn(repoPersistFail, 'confirmReservationAtomic').mockRejectedValueOnce(
+      new Error('DynamoDB write failed'),
+    );
+
+    const sellerApp = createSellerApp({
+      payTo: SELLER_PAY_TO,
+      facilitatorClient: makeMockFacilitator(true),
+    });
+    const { signer: signer2 } = makeMockSigner();
+    const persistFailClient = createGuardedSellerClient({
+      sellerApiUrl: 'http://seller.local',
+      expectedPayTo: SELLER_PAY_TO,
+      maxGlobalBudgetUnits: parseUsdc('0.10'),
+      repository: repoPersistFail,
+      signer: signer2,
+      fetchImpl: makeHonoFetch(sellerApp),
+      now: () => NOW,
+    });
+
+    const persistRes = await persistFailClient.callPaidEndpoint({
+      taskId: 'task-persist-fail',
+      route: '/entregas/cotacoes',
+      method: 'POST',
+      body: { cep: DEFAULT_DEMO_CEP, productId: HEADPHONE_PRODUCT_ID, storeIds: ['loja-a'] },
+      expectedPriceUsdc: '0.02',
+      responseSchema: shippingQuotesResponseSchema,
+    });
+    expect(persistRes).toEqual({
+      ok: false,
+      feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+    });
+    expect(releaseSpyPersist).not.toHaveBeenCalled();
+    expect((await repoPersistFail.getTaskRecord('task-persist-fail'))?.pendingReservedUnits).toBe(
+      20_000n,
+    );
+
+    // 3. Erro ambíguo pós-envio (HTTP 504 ou falha de rede) -> mantém reserva pendente
+    const repoAmbiguous = new InMemoryBuyerRepository();
+    await repoAmbiguous.createTask({
+      taskId: 'task-ambiguous',
+      task: 'Fone',
+      taskBudgetUnits: parseUsdc('0.05'),
+      createdAt: NOW,
+    });
+    const releaseSpyAmbiguous = vi.spyOn(repoAmbiguous, 'releaseReservationAtomic');
+    let ambCall = 0;
+    const { signer: signer3 } = makeMockSigner();
+    const ambiguousClient = createGuardedSellerClient({
+      sellerApiUrl: 'http://seller.local',
+      expectedPayTo: SELLER_PAY_TO,
+      maxGlobalBudgetUnits: parseUsdc('0.10'),
+      repository: repoAmbiguous,
+      signer: signer3,
+      fetchImpl: () => {
+        ambCall += 1;
+        if (ambCall === 1) {
+          return Promise.resolve(
+            new Response('{}', {
+              status: 402,
+              headers: { 'payment-required': paymentRequiredHeader },
+            }),
+          );
+        }
+        return Promise.resolve(new Response('gateway timeout', { status: 504 }));
+      },
+      now: () => NOW,
+    });
+
+    const ambRes = await ambiguousClient.callPaidEndpoint({
+      taskId: 'task-ambiguous',
+      route: '/entregas/cotacoes',
+      method: 'POST',
+      body: { cep: DEFAULT_DEMO_CEP, productId: HEADPHONE_PRODUCT_ID, storeIds: ['loja-a'] },
+      expectedPriceUsdc: '0.02',
+      responseSchema: shippingQuotesResponseSchema,
+    });
+    expect(ambRes).toEqual({
+      ok: false,
+      feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+    });
+    expect(releaseSpyAmbiguous).not.toHaveBeenCalled();
+    expect((await repoAmbiguous.getTaskRecord('task-ambiguous'))?.pendingReservedUnits).toBe(
+      20_000n,
+    );
+  });
 });

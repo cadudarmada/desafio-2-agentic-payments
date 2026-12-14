@@ -2,13 +2,23 @@ import { randomUUID } from 'node:crypto';
 import {
   createTaskAcceptedResponseSchema,
   createTaskRequestSchema,
+  formatUsdc,
   parseUsdc,
+  taskStatusResponseSchema,
   validateTaskBudget,
 } from '@agentic-shop/shared';
 import { Hono, type Context } from 'hono';
-import { extractBearerToken, type AccessTokenVerifier } from './auth.js';
+import { extractBearerToken, type AccessTokenVerifier, type VerifiedAccessToken } from './auth.js';
 import type { BuyerRepository } from './repository.js';
 import type { WalletBalanceReader } from './wallet-balance.js';
+
+export interface BuyerApiEnv {
+  readonly Variables: {
+    auth: VerifiedAccessToken;
+  };
+}
+
+export type BuyerApiApp = Hono<BuyerApiEnv>;
 
 export interface WorkerDispatcher {
   dispatch(payload: { readonly taskId: string }): Promise<void>;
@@ -38,11 +48,11 @@ async function parseJsonBody(c: Context): Promise<{ ok: true; data: unknown } | 
  * API HTTP do buyer (`POST /tasks` assíncrono `202` e `GET /tasks/:id`).
  * Valida access token Cognito em todas as rotas (regra 11) e nunca extrai teto do texto do chat (regra 6).
  */
-export function createBuyerApiApp(options: BuyerApiAppOptions): Hono {
+export function createBuyerApiApp(options: BuyerApiAppOptions): BuyerApiApp {
   const now = options.now ?? (() => new Date().toISOString());
   const nextTaskId = options.nextTaskId ?? (() => randomUUID());
 
-  const app = new Hono();
+  const app = new Hono<BuyerApiEnv>();
 
   // Middleware obrigatório de validação JWT (Cognito access token)
   app.use('*', async (c, next) => {
@@ -52,7 +62,11 @@ export function createBuyerApiApp(options: BuyerApiAppOptions): Hono {
     }
 
     try {
-      await options.tokenVerifier.verify(token);
+      const verified = await options.tokenVerifier.verify(token);
+      if (verified.sub.trim().length === 0) {
+        return c.json({ error: 'UNAUTHORIZED' }, 401);
+      }
+      c.set('auth', verified);
     } catch {
       return c.json({ error: 'UNAUTHORIZED' }, 401);
     }
@@ -103,9 +117,11 @@ export function createBuyerApiApp(options: BuyerApiAppOptions): Hono {
 
     const taskId = nextTaskId();
     const createdAt = now();
+    const ownerSub = c.get('auth').sub;
 
     await options.repository.createTask({
       taskId,
+      ownerSub,
       task: parsed.data.task,
       taskBudgetUnits: budgetCheck.effectiveBudgetUnits,
       createdAt,
@@ -132,10 +148,27 @@ export function createBuyerApiApp(options: BuyerApiAppOptions): Hono {
       return c.json({ error: 'INVALID_TASK_ID' }, 400);
     }
 
-    const status = await options.repository.getTaskStatus(taskId);
-    if (!status) {
+    const taskRecord = await options.repository.getTaskRecord(taskId);
+    if (!taskRecord) {
       return c.json({ error: 'TASK_NOT_FOUND' }, 404);
     }
+    if (taskRecord.ownerSub !== c.get('auth').sub) {
+      return c.json({ error: 'FORBIDDEN' }, 403);
+    }
+
+    const decisions = await options.repository.listDecisions(taskId);
+    const status = taskStatusResponseSchema.parse({
+      taskId: taskRecord.taskId,
+      task: taskRecord.task,
+      status: taskRecord.status,
+      budgetUsdc: formatUsdc(taskRecord.taskBudgetUnits),
+      totalSpentUsdc: formatUsdc(taskRecord.confirmedSpentUnits),
+      result: taskRecord.result,
+      decisions,
+      errorMessage: taskRecord.errorMessage,
+      createdAt: taskRecord.createdAt,
+      updatedAt: taskRecord.updatedAt,
+    });
     return c.json(status, 200);
   });
 

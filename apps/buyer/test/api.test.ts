@@ -161,6 +161,67 @@ describe('Buyer API — autenticação Cognito (regra 11) e endpoints /tasks', (
     expect(notFound.status).toBe(404);
   });
 
+  it('isola tarefas por proprietário (sub do Cognito) e retorna 403 para outro usuário autenticado', async () => {
+    const repo = new InMemoryBuyerRepository();
+    const dispatchSpy = vi.fn(() => Promise.resolve());
+    const multiUserVerifier: AccessTokenVerifier = {
+      verify(token: string) {
+        if (token === 'token-user-a') {
+          return Promise.resolve({ sub: 'sub-user-a', username: 'alice@example.com' });
+        }
+        if (token === 'token-user-b') {
+          return Promise.resolve({ sub: 'sub-user-b', username: 'bob@example.com' });
+        }
+        return Promise.reject(new Error('Invalid token'));
+      },
+    };
+
+    const app = createBuyerApiApp({
+      repository: repo,
+      tokenVerifier: multiUserVerifier,
+      workerDispatcher: { dispatch: dispatchSpy },
+      maxGlobalBudgetUnits: parseUsdc('0.10'),
+      now: () => NOW,
+      nextTaskId: () => 'task-owned-by-a',
+    });
+
+    const createRes = await app.request('/tasks', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer token-user-a',
+      },
+      body: JSON.stringify({ task: 'Onde o fone sai mais barato?' }),
+    });
+    expect(createRes.status).toBe(202);
+    expect((await repo.getTaskRecord('task-owned-by-a'))?.ownerSub).toBe('sub-user-a');
+
+    // Dono consegue consultar normalmente
+    const ownerGet = await app.request('/tasks/task-owned-by-a', {
+      headers: { authorization: 'Bearer token-user-a' },
+    });
+    expect(ownerGet.status).toBe(200);
+
+    // Outro usuário autenticado recebe 403
+    const otherUserGet = await app.request('/tasks/task-owned-by-a', {
+      headers: { authorization: 'Bearer token-user-b' },
+    });
+    expect(otherUserGet.status).toBe(403);
+    expect(await otherUserGet.json()).toEqual({ error: 'FORBIDDEN' });
+
+    // Tarefa legada sem ownerSub também falha fechado com 403
+    await repo.createTask({
+      taskId: 'task-legacy-no-owner',
+      task: 'Tarefa sem dono',
+      taskBudgetUnits: parseUsdc('0.05'),
+      createdAt: NOW,
+    });
+    const legacyGet = await app.request('/tasks/task-legacy-no-owner', {
+      headers: { authorization: 'Bearer token-user-a' },
+    });
+    expect(legacyGet.status).toBe(403);
+  });
+
   it('rejeita JSON inválido, payload inválido, budgetUsdc acima do teto global e trata falha no dispatch', async () => {
     const repo = new InMemoryBuyerRepository();
     const failingDispatcher: WorkerDispatcher = {
