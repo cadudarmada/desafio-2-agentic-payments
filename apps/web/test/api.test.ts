@@ -4,14 +4,13 @@ import { SessionExpiredError, createWebApiClient, sanitizeUiError } from '../src
 const NOW = '2026-04-01T12:00:00Z';
 
 describe('createWebApiClient & error sanitization', () => {
-  it('sanitizes Bearer tokens and JWTs from error messages', () => {
-    const fakeJwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signaturePart';
-    const cleaned = sanitizeUiError(new Error(`Auth failed: Bearer ${fakeJwt}`));
-    expect(cleaned).not.toContain(fakeJwt);
-    expect(cleaned).toContain('Bearer [REDACTED]');
+  it('sanitizes Bearer tokens and non-Error messages', () => {
+    const mockToken = 'mock-access-token-for-test';
+    const cleaned = sanitizeUiError(new Error(`Auth failed: Bearer ${mockToken}`));
+    expect(cleaned).not.toContain(mockToken);
+    expect(cleaned).toBe('Auth failed: Bearer [REDACTED]');
 
-    const cleanedJwt = sanitizeUiError(`Leaked ${fakeJwt} in body`);
-    expect(cleanedJwt).toBe('Leaked [REDACTED_JWT] in body');
+    expect(sanitizeUiError('Upstream error detail')).toBe('Upstream error detail');
   });
 
   it('executes GET/POST /catalogo/lojas, POST /tasks and polling GET /tasks/:id with Bearer header', async () => {

@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/cdk.out/**', 'coverage/**', '**/node_modules/**', 'dist/**', '.semgrep/**'] },
+  { ignores: ['**/cdk.out/**', 'coverage/**', '**/node_modules/**', '**/dist/**', '.semgrep/**'] },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
