@@ -32,6 +32,8 @@ export class InMemoryBuyerRepository implements BuyerRepository {
     }
     const item: StoredTaskItem = {
       taskId: params.taskId,
+      ownerSub:
+        params.ownerSub !== undefined && params.ownerSub.trim().length > 0 ? params.ownerSub : null,
       task: params.task,
       status: 'running',
       taskBudgetUnits: params.taskBudgetUnits,

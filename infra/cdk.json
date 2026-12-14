@@ -16,7 +16,7 @@
   },
   "context": {
     "bedrockModelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "sellerPayTo": "0x000000000000000000000000000000000000dEaD",
+    "sellerPayTo": "0x52c963439183376b87E891D839527E714C935A66",
     "webOrigin": "http://localhost:5173",
     "facilitatorUrl": "https://x402.org/facilitator",
     "defaultBudgetUsdc": "0.05",

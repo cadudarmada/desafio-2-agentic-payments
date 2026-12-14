@@ -256,81 +256,11 @@ export function createGuardedSellerClient(
         }),
       );
 
-      // 4. Assina via KMS e reenvia com cabeçalho PAYMENT-SIGNATURE; libera reserva em qualquer falha
+      // 4. Assina via KMS (antes do envio HTTP: falha aqui confirma não liquidação -> libera reserva)
+      let signatureHeaders: Record<string, string>;
       try {
         const paymentPayload = await httpClient.createPaymentPayload(rawPaymentRequired);
-        const signatureHeaders = httpClient.encodePaymentSignatureHeader(paymentPayload);
-
-        const paidRes = await fetchImpl(
-          url,
-          buildRequestInit(params.method, params.body, signatureHeaders),
-        );
-
-        if (paidRes.status !== 200) {
-          const releasedState = await options.repository.releaseReservationAtomic(
-            params.taskId,
-            guardDecision.amountUnits,
-            now(),
-          );
-          await options.repository.recordDecision(
-            nextDecisionId(),
-            buildPaymentDecisionRecord({
-              taskId: params.taskId,
-              route: params.route,
-              amountUnits: guardDecision.amountUnits,
-              decision: 'released',
-              reasonCode: null,
-              balanceBeforeUnits: balanceAfterReserve,
-              balanceAfterUnits: computeAvailableBalance(releasedState),
-              timestamp: now(),
-            }),
-          );
-          return {
-            ok: false,
-            feedback: { approved: false, error: `PAYMENT_REJECTED_HTTP_${String(paidRes.status)}` },
-          };
-        }
-
-        let txHash: string | undefined;
-        try {
-          const settle = httpClient.getPaymentSettleResponse((name) => paidRes.headers.get(name));
-          const parsedHash = txHashSchema.safeParse(settle.transaction);
-          if (parsedHash.success) {
-            txHash = parsedHash.data;
-          }
-        } catch {
-          // Alguns cenários de mock podem omitir PAYMENT-RESPONSE; mantém txHash indefinido.
-        }
-
-        const data = params.responseSchema.parse(await paidRes.json());
-        const confirmedState = await options.repository.confirmReservationAtomic(
-          params.taskId,
-          guardDecision.amountUnits,
-          now(),
-        );
-        const balanceAfterConfirm = computeAvailableBalance(confirmedState);
-
-        await options.repository.recordDecision(
-          nextDecisionId(),
-          buildPaymentDecisionRecord({
-            taskId: params.taskId,
-            route: params.route,
-            amountUnits: guardDecision.amountUnits,
-            decision: 'confirmed',
-            reasonCode: null,
-            balanceBeforeUnits: balanceAfterReserve,
-            balanceAfterUnits: balanceAfterConfirm,
-            timestamp: now(),
-            ...(txHash !== undefined ? { txHash } : {}),
-          }),
-        );
-
-        return {
-          ok: true,
-          data,
-          feedback: { approved: true },
-          ...(txHash !== undefined ? { txHash } : {}),
-        };
+        signatureHeaders = httpClient.encodePaymentSignatureHeader(paymentPayload);
       } catch {
         const releasedState = await options.repository.releaseReservationAtomic(
           params.taskId,
@@ -352,9 +282,123 @@ export function createGuardedSellerClient(
         );
         return {
           ok: false,
-          feedback: { approved: false, error: 'PAYMENT_EXECUTION_FAILED' },
+          feedback: { approved: false, error: 'PAYMENT_SIGNING_FAILED' },
         };
       }
+
+      // 5. Envia requisição assinada; após este ponto, só libera reserva em rejeição explícita sem liquidação
+      let paidRes: Response;
+      try {
+        paidRes = await fetchImpl(
+          url,
+          buildRequestInit(params.method, params.body, signatureHeaders),
+        );
+      } catch {
+        // Erro de rede/timeout após envio do pagamento é ambíguo: mantém reserva pendente para reconciliação
+        return {
+          ok: false,
+          feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+        };
+      }
+
+      let settledTxHash: string | undefined;
+      let hasSettledConfirmation = false;
+      try {
+        const settle = httpClient.getPaymentSettleResponse((name) => paidRes.headers.get(name));
+        hasSettledConfirmation = settle.success;
+        const parsedHash = txHashSchema.safeParse(settle.transaction);
+        if (parsedHash.success) {
+          settledTxHash = parsedHash.data;
+        }
+      } catch {
+        // Alguns cenários de mock podem omitir PAYMENT-RESPONSE; mantém txHash indefinido.
+      }
+
+      if (paidRes.status !== 200) {
+        // Apenas rejeições 4xx explícitas sem confirmação de liquidação devolvem a reserva ao saldo
+        const isConfirmedNonSettlement =
+          paidRes.status >= 400 && paidRes.status < 500 && !hasSettledConfirmation;
+        if (isConfirmedNonSettlement) {
+          const releasedState = await options.repository.releaseReservationAtomic(
+            params.taskId,
+            guardDecision.amountUnits,
+            now(),
+          );
+          await options.repository.recordDecision(
+            nextDecisionId(),
+            buildPaymentDecisionRecord({
+              taskId: params.taskId,
+              route: params.route,
+              amountUnits: guardDecision.amountUnits,
+              decision: 'released',
+              reasonCode: null,
+              balanceBeforeUnits: balanceAfterReserve,
+              balanceAfterUnits: computeAvailableBalance(releasedState),
+              timestamp: now(),
+            }),
+          );
+          return {
+            ok: false,
+            feedback: {
+              approved: false,
+              error: `PAYMENT_REJECTED_HTTP_${String(paidRes.status)}`,
+            },
+          };
+        }
+
+        return {
+          ok: false,
+          feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+        };
+      }
+
+      // 6. Resposta 200: pagamento aceito/liquidado. Em erro de parse ou persistência,
+      // nunca libera a reserva — mantém o valor pendente para reconciliação.
+      let data: T;
+      try {
+        data = params.responseSchema.parse(await paidRes.json());
+      } catch {
+        return {
+          ok: false,
+          feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+        };
+      }
+
+      try {
+        const confirmedState = await options.repository.confirmReservationAtomic(
+          params.taskId,
+          guardDecision.amountUnits,
+          now(),
+        );
+        const balanceAfterConfirm = computeAvailableBalance(confirmedState);
+
+        await options.repository.recordDecision(
+          nextDecisionId(),
+          buildPaymentDecisionRecord({
+            taskId: params.taskId,
+            route: params.route,
+            amountUnits: guardDecision.amountUnits,
+            decision: 'confirmed',
+            reasonCode: null,
+            balanceBeforeUnits: balanceAfterReserve,
+            balanceAfterUnits: balanceAfterConfirm,
+            timestamp: now(),
+            ...(settledTxHash !== undefined ? { txHash: settledTxHash } : {}),
+          }),
+        );
+      } catch {
+        return {
+          ok: false,
+          feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
+        };
+      }
+
+      return {
+        ok: true,
+        data,
+        feedback: { approved: true },
+        ...(settledTxHash !== undefined ? { txHash: settledTxHash } : {}),
+      };
     },
   };
 }

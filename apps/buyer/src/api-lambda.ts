@@ -4,8 +4,7 @@ import { KMSClient } from '@aws-sdk/client-kms';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handle, type LambdaContext, type LambdaEvent } from '@hono/aws-lambda';
-import type { Hono } from 'hono';
-import { createBuyerApiApp, type WorkerDispatcher } from './api.js';
+import { createBuyerApiApp, type BuyerApiApp, type WorkerDispatcher } from './api.js';
 import { createCognitoAccessTokenVerifier } from './auth.js';
 import { loadBuyerApiConfig } from './config.js';
 import { DynamoBuyerRepository } from './repository.js';
@@ -13,7 +12,7 @@ import { createKmsWalletBalanceReader } from './wallet-balance.js';
 
 export type BuyerApiLambdaHandler = ReturnType<typeof handle>;
 
-export function createBuyerApiLambdaHandler(app: Hono): BuyerApiLambdaHandler {
+export function createBuyerApiLambdaHandler(app: BuyerApiApp): BuyerApiLambdaHandler {
   return handle(app);
 }
 

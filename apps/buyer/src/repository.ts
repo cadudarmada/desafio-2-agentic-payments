@@ -19,6 +19,7 @@ import {
 
 export interface StoredTaskItem {
   readonly taskId: string;
+  readonly ownerSub: string | null;
   readonly task: string;
   readonly status: TaskStatus;
   readonly taskBudgetUnits: bigint;
@@ -32,6 +33,7 @@ export interface StoredTaskItem {
 
 export interface CreateTaskParams {
   readonly taskId: string;
+  readonly ownerSub?: string;
   readonly task: string;
   readonly taskBudgetUnits: bigint;
   readonly createdAt: string;
@@ -112,10 +114,13 @@ function parseStoredTaskItem(raw: Record<string, unknown>): StoredTaskItem {
       ? null
       : taskResultSummarySchema.parse(raw.result);
 
+  const ownerSub =
+    typeof raw.ownerSub === 'string' && raw.ownerSub.trim().length > 0 ? raw.ownerSub : null;
   const errorMessage = typeof raw.errorMessage === 'string' ? raw.errorMessage : null;
 
   return {
     taskId: raw.taskId,
+    ownerSub,
     task: raw.task,
     status,
     taskBudgetUnits: fromStoredUnits(raw.taskBudgetUnits, 'taskBudgetUnits'),
@@ -152,11 +157,14 @@ export class DynamoBuyerRepository implements BuyerRepository {
 
   async createTask(params: CreateTaskParams): Promise<StoredTaskItem> {
     const budgetNum = toSafeNumberUnits(params.taskBudgetUnits, 'taskBudgetUnits');
+    const normalizedOwnerSub =
+      params.ownerSub !== undefined && params.ownerSub.trim().length > 0 ? params.ownerSub : null;
     await this.docClient.send(
       new PutCommand({
         TableName: this.tasksTableName,
         Item: {
           taskId: params.taskId,
+          ...(normalizedOwnerSub !== null ? { ownerSub: normalizedOwnerSub } : {}),
           task: params.task,
           status: 'running',
           taskBudgetUnits: budgetNum,
@@ -174,6 +182,7 @@ export class DynamoBuyerRepository implements BuyerRepository {
 
     return {
       taskId: params.taskId,
+      ownerSub: normalizedOwnerSub,
       task: params.task,
       status: 'running',
       taskBudgetUnits: params.taskBudgetUnits,

@@ -3,11 +3,16 @@ import type { Construct } from 'constructs';
 export const DEFAULT_AWS_REGION = 'us-east-1' as const;
 export const BASE_SEPOLIA_NETWORK = 'eip155:84532' as const;
 export const DEFAULT_BEDROCK_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0' as const;
-export const DEFAULT_SELLER_PAY_TO = '0x000000000000000000000000000000000000dEaD' as const;
+export const DEFAULT_SELLER_PAY_TO = '0x52c963439183376b87E891D839527E714C935A66' as const;
 export const DEFAULT_WEB_ORIGIN = 'http://localhost:5173' as const;
 export const DEFAULT_FACILITATOR_URL = 'https://x402.org/facilitator' as const;
 export const DEFAULT_BUDGET_USDC = '0.05' as const;
 export const DEFAULT_MAX_BUDGET_USDC = '0.10' as const;
+
+const FORBIDDEN_SELLER_ADDRESSES = new Set([
+  '0x000000000000000000000000000000000000dead',
+  '0x0000000000000000000000000000000000000000',
+]);
 
 const EVM_ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
 const USDC_PATTERN = /^\d+(?:\.\d{1,6})?$/;
@@ -42,6 +47,11 @@ function assertValidConfig(config: AppStackConfig): AppStackConfig {
   if (!EVM_ADDRESS_PATTERN.test(config.sellerPayTo)) {
     throw new Error(`Invalid sellerPayTo address: "${config.sellerPayTo}"`);
   }
+  if (FORBIDDEN_SELLER_ADDRESSES.has(config.sellerPayTo.toLowerCase())) {
+    throw new Error(
+      `Forbidden burn/zero address for sellerPayTo: "${config.sellerPayTo}". Configure a real seller EVM address.`,
+    );
+  }
   if (
     config.webOrigin === '*' ||
     (!config.webOrigin.startsWith('http://') && !config.webOrigin.startsWith('https://'))
@@ -75,8 +85,8 @@ function assertValidConfig(config: AppStackConfig): AppStackConfig {
 /**
  * Resolve configuração da stack com precedência:
  * 1) overrides explícitos (`Partial<AppStackConfig>`)
- * 2) contexto CDK (`-c key=value` ou `infra/cdk.json`)
- * 3) variável de ambiente
+ * 2) variável de ambiente `SELLER_PAY_TO` (para `sellerPayTo`, sobrescrevendo o `cdk.json`) / contexto CDK (`-c key=value` ou `infra/cdk.json`)
+ * 3) variável de ambiente (demais campos)
  * 4) padrão seguro da demo (Base Sepolia, `us-east-1`, Haiku, localhost Vite)
  */
 export function resolveStackConfig(
@@ -97,8 +107,8 @@ export function resolveStackConfig(
       DEFAULT_BEDROCK_MODEL_ID,
     sellerPayTo:
       overrides.sellerPayTo ??
-      readContextString(scope, 'sellerPayTo') ??
       readEnvString(env, 'SELLER_PAY_TO') ??
+      readContextString(scope, 'sellerPayTo') ??
       DEFAULT_SELLER_PAY_TO,
     webOrigin:
       overrides.webOrigin ??

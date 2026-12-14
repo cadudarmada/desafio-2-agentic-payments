@@ -208,7 +208,18 @@ export class AppStack extends Stack {
       },
     });
     this.acknowledgeNode24Runtime(this.sellerFunction);
-    this.tasksTable.grantReadWriteData(sellerResources.role);
+    // Acesso DynamoDB do seller restrito somente ao item de catálogo promocional (nunca lê tarefas de usuários)
+    sellerResources.role.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
+        resources: [this.tasksTable.tableArn],
+        conditions: {
+          'ForAllValues:StringEquals': {
+            'dynamodb:LeadingKeys': ['CATALOG#PROMO_STORES'],
+          },
+        },
+      }),
+    );
 
     const buyerWorkerResources = this.createLambdaRoleAndLogs('BuyerWorker');
     this.buyerWorkerFunction = new NodejsFunction(this, 'BuyerWorkerFunction', {
