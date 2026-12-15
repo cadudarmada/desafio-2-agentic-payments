@@ -219,6 +219,7 @@ describe('DynamoBuyerRepository', () => {
     await expect(repo.reserveBudgetAtomic('t1', 10_000n, NOW)).rejects.toThrow(
       /DynamoDB throttled/,
     );
+    await expect(repo.claimTaskExecution('t1', NOW)).rejects.toThrow(/DynamoDB throttled/);
     await expect(
       repo.createTask({
         taskId: 'neg',
@@ -227,5 +228,33 @@ describe('DynamoBuyerRepository', () => {
         createdAt: NOW,
       }),
     ).rejects.toThrow(RangeError);
+  });
+
+  it('claims task execution at most once via conditional DynamoDB UpdateCommand', async () => {
+    let claimed = false;
+    const repo = new DynamoBuyerRepository({
+      docClient: {
+        send: vi.fn((cmd: unknown) => {
+          if (!(cmd instanceof UpdateCommand)) {
+            return Promise.reject(new Error('Expected UpdateCommand'));
+          }
+          expect(cmd.input.ConditionExpression).toContain(
+            'attribute_not_exists(executionStartedAt)',
+          );
+          if (claimed) {
+            const err = new Error('Already claimed');
+            err.name = 'ConditionalCheckFailedException';
+            return Promise.reject(err);
+          }
+          claimed = true;
+          return Promise.resolve({});
+        }) as DynamoDBDocumentClient['send'],
+      },
+      tasksTableName: 'TasksTable',
+      paymentDecisionsTableName: 'PaymentDecisionsTable',
+    });
+
+    expect(await repo.claimTaskExecution('task-1', NOW)).toBe(true);
+    expect(await repo.claimTaskExecution('task-1', NOW)).toBe(false);
   });
 });

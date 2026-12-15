@@ -342,6 +342,26 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
       maxPriceCents: 17_500,
       strict: true,
     });
+    expect(extractPriceConstraint('Fone abaixo de R$ 175.50')).toEqual({
+      maxPriceCents: 17_550,
+      strict: true,
+    });
+    expect(extractPriceConstraint('Não pague mais de R$ 175,00 pelo fone')).toEqual({
+      maxPriceCents: 17_500,
+      strict: false,
+    });
+    expect(extractPriceConstraint('Menos que 180 reais com entrega')).toEqual({
+      maxPriceCents: 18_000,
+      strict: true,
+    });
+    expect(extractPriceConstraint('Com limite de R$ 1.200,00')).toEqual({
+      maxPriceCents: 120_000,
+      strict: false,
+    });
+    expect(extractPriceConstraint('Até R$ 1.200')).toEqual({
+      maxPriceCents: 120_000,
+      strict: false,
+    });
     expect(extractPriceConstraint('Fone até R$ 200,00')).toEqual({
       maxPriceCents: 20_000,
       strict: false,
@@ -370,7 +390,8 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
         toolUseResponse('t2', 'consultar_cupom_aplicavel', {
           storeId: 'loja-b',
           productId: HEADPHONE_PRODUCT_ID,
-          basePriceCents: 21_000,
+          // Modelo tenta adulterar basePriceCents abaixo do catálogo oficial (21000)
+          basePriceCents: 10_000,
         }),
       () =>
         toolUseResponse('t3', 'cotar_entregas', {
@@ -397,6 +418,12 @@ describe('runBuyerAgent — cenários obrigatórios do AGENTS.md', () => {
       bedrockClient: hallucinatingModel.client,
       sellerClient,
     });
+
+    // basePriceCents enviado pelo modelo (10000) foi sobrescrito pelo preço oficial do catálogo (21000)
+    const couponCall = callPaidSpy.mock.calls.find(
+      ([args]) => args.route === '/loja/cupons/aplicaveis',
+    );
+    expect(couponCall?.[0].body).toMatchObject({ basePriceCents: 21_000 });
 
     // CEP enviado pelo modelo ('99999999') foi ignorado e forçado para DEFAULT_DEMO_CEP
     const shippingCall = callPaidSpy.mock.calls.find(

@@ -520,6 +520,13 @@ describe('createGuardedSellerClient (integração com seller x402 v2)', () => {
     expect(recordAfterParse?.pendingReservedUnits).toBe(20_000n);
     expect(recordAfterParse?.confirmedSpentUnits).toBe(0n);
 
+    const statusAfterParse = await repoParseFail.getTaskStatus('task-parse-fail');
+    expect(statusAfterParse?.pendingReservedUsdc).toBe('0.02');
+    expect(statusAfterParse?.decisions.map((d) => d.decision)).toEqual([
+      'approved',
+      'reconciliation_pending',
+    ]);
+
     // Próxima chamada de 0.02 em teto de 0.03 deve ser bloqueada porque os 0.02 seguem reservados
     callIndex = 0;
     const followUp = await parseFailClient.callPaidEndpoint({
@@ -628,5 +635,11 @@ describe('createGuardedSellerClient (integração com seller x402 v2)', () => {
     expect((await repoAmbiguous.getTaskRecord('task-ambiguous'))?.pendingReservedUnits).toBe(
       20_000n,
     );
+    const statusAfterAmbiguous = await repoAmbiguous.getTaskStatus('task-ambiguous');
+    expect(statusAfterAmbiguous?.pendingReservedUsdc).toBe('0.02');
+    expect(statusAfterAmbiguous?.decisions.map((d) => d.decision)).toEqual([
+      'approved',
+      'reconciliation_pending',
+    ]);
   });
 });

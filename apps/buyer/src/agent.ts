@@ -168,13 +168,13 @@ interface ConfirmedStoreOffer {
 }
 
 const STRICT_PRICE_PATTERNS: readonly RegExp[] = [
-  /(?:abaixo de|menor que|menor do que|menos de|<)\s*r\$\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)/i,
-  /(?:abaixo de|menor que|menor do que|menos de|<)\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)\s*reais\b/i,
+  /(?:abaixo de|menor que|menor do que|menos de|menos que|menos do que|<)\s*r\$\s*(\d{1,3}(?:\.\d{3}){1,2}(?:,\d{1,2})?|\d{1,6}[.,]\d{1,2}|\d{1,6})(?!\d)/,
+  /(?:abaixo de|menor que|menor do que|menos de|menos que|menos do que|<)\s*(\d{1,3}(?:\.\d{3}){1,2}(?:,\d{1,2})?|\d{1,6}[.,]\d{1,2}|\d{1,6})(?!\d)\s*reais\b/,
 ];
 
 const INCLUSIVE_PRICE_PATTERNS: readonly RegExp[] = [
-  /(?:at[eé]|no m[aá]ximo|m[aá]ximo de|pre[cç]o m[aá]ximo(?: de)?|<=)\s*r\$\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)/i,
-  /(?:at[eé]|no m[aá]ximo|m[aá]ximo de|pre[cç]o m[aá]ximo(?: de)?|<=)\s*(\d{1,6}(?:\.\d{3}){0,2}(?:,\d{1,2})?)\s*reais\b/i,
+  /(?:ate|no maximo|maximo de|preco maximo(?: de)?|limite(?: de)?|nao pag(?:ue|ar) mais de|nao gastar mais de|<=)\s*r\$\s*(\d{1,3}(?:\.\d{3}){1,2}(?:,\d{1,2})?|\d{1,6}[.,]\d{1,2}|\d{1,6})(?!\d)/,
+  /(?:ate|no maximo|maximo de|preco maximo(?: de)?|limite(?: de)?|nao pag(?:ue|ar) mais de|nao gastar mais de|<=)\s*(\d{1,3}(?:\.\d{3}){1,2}(?:,\d{1,2})?|\d{1,6}[.,]\d{1,2}|\d{1,6})(?!\d)\s*reais\b/,
 ];
 
 function normalizeText(value: string): string {
@@ -185,25 +185,30 @@ function normalizeText(value: string): string {
 }
 
 function parseBrazilianAmountToCents(raw: string): number {
-  const withoutThousands = raw.replaceAll('.', '');
-  return parseBrlToCents(withoutThousands);
+  if (raw.includes(',')) {
+    return parseBrlToCents(raw.replaceAll('.', ''));
+  }
+  if (/^\d{1,6}\.\d{1,2}$/.test(raw)) {
+    return parseBrlToCents(raw);
+  }
+  return parseBrlToCents(raw.replaceAll('.', ''));
 }
 
 /**
  * Extrai condição de preço máximo em reais (BRL) do pedido do usuário (nunca orçamento USDC).
  */
 export function extractPriceConstraint(userTask: string): PriceConstraint | null {
-  const normalizedSpaces = userTask.replace(/\s+/g, ' ').trim();
+  const normalized = normalizeText(userTask).replace(/\s+/g, ' ').trim();
 
   for (const pattern of STRICT_PRICE_PATTERNS) {
-    const match = pattern.exec(normalizedSpaces);
+    const match = pattern.exec(normalized);
     if (match?.[1] !== undefined) {
       return { maxPriceCents: parseBrazilianAmountToCents(match[1]), strict: true };
     }
   }
 
   for (const pattern of INCLUSIVE_PRICE_PATTERNS) {
-    const match = pattern.exec(normalizedSpaces);
+    const match = pattern.exec(normalized);
     if (match?.[1] !== undefined) {
       return { maxPriceCents: parseBrazilianAmountToCents(match[1]), strict: false };
     }
@@ -375,7 +380,9 @@ export function reconcileResultWithEvidence(
 
     const key = `${listing.productId}:${listing.storeId}`;
     const coupon = evidence.applicableCoupons.get(key);
-    const subtotalCents = coupon ? coupon.subtotalCents : listing.basePriceCents;
+    // Ancora sempre no preço base oficial da listagem do catálogo (defesa em profundidade)
+    const discountCents = coupon ? Math.min(coupon.discountCents, listing.basePriceCents) : 0;
+    const subtotalCents = listing.basePriceCents - discountCents;
     const quote = evidence.shippingQuotes.get(key);
 
     let shippingCents: number | null;
@@ -493,7 +500,27 @@ async function executeToolCall(
   }
 
   if (name === 'consultar_cupom_aplicavel') {
-    const parsed = applicableCouponsRequestSchema.safeParse(input);
+    // Sobrescreve `basePriceCents` com o preço oficial da listagem de `GET /ofertas`
+    let normalizedInput: unknown = input;
+    if (
+      typeof input === 'object' &&
+      input !== null &&
+      !Array.isArray(input) &&
+      evidence.offers !== null
+    ) {
+      const record = input as Record<string, unknown>;
+      const officialListing = evidence.offers.freeListings.find(
+        (listing) => listing.storeId === record.storeId && listing.productId === record.productId,
+      );
+      if (officialListing) {
+        normalizedInput = {
+          ...record,
+          basePriceCents: officialListing.basePriceCents,
+        };
+      }
+    }
+
+    const parsed = applicableCouponsRequestSchema.safeParse(normalizedInput);
     if (!parsed.success) {
       return { ok: false, payload: { ok: false, error: 'INVALID_TOOL_INPUT' } };
     }

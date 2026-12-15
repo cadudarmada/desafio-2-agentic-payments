@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SessionExpiredError, createWebApiClient, sanitizeUiError } from '../src/api.js';
+import {
+  PollingCancelledError,
+  SessionExpiredError,
+  createWebApiClient,
+  sanitizeUiError,
+} from '../src/api.js';
 
 const NOW = '2026-04-01T12:00:00Z';
 
@@ -206,5 +211,51 @@ describe('createWebApiClient & error sanitization', () => {
     await expect(
       apiRunningForever.pollTaskUntilDone('t-slow', 'tok', { intervalMs: 1, maxAttempts: 2 }),
     ).rejects.toThrow(/Tempo limite/);
+
+    // Cancelamento via AbortSignal antes da primeira tentativa e durante o sleep
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    await expect(
+      apiRunningForever.pollTaskUntilDone('t-slow', 'tok', {
+        intervalMs: 1,
+        maxAttempts: 5,
+        signal: alreadyAborted.signal,
+      }),
+    ).rejects.toBeInstanceOf(PollingCancelledError);
+
+    const midFlightAbort = new AbortController();
+    const apiSlowSleep = createWebApiClient({
+      apiBaseUrl: 'https://api.example.test',
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              taskId: 't-slow',
+              task: 'Fone',
+              status: 'running',
+              budgetUsdc: '0.05',
+              totalSpentUsdc: '0',
+              pendingReservedUsdc: '0',
+              result: null,
+              decisions: [],
+              errorMessage: null,
+              createdAt: NOW,
+              updatedAt: NOW,
+            }),
+            { status: 200 },
+          ),
+        ),
+      sleep: () => new Promise(() => undefined),
+    });
+
+    const pollPromise = apiSlowSleep.pollTaskUntilDone('t-slow', 'tok', {
+      intervalMs: 1000,
+      maxAttempts: 5,
+      signal: midFlightAbort.signal,
+      onUpdate: () => {
+        midFlightAbort.abort();
+      },
+    });
+    await expect(pollPromise).rejects.toBeInstanceOf(PollingCancelledError);
   });
 });

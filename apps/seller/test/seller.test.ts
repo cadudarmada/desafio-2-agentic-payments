@@ -2,6 +2,7 @@ import {
   BASE_SEPOLIA_NETWORK,
   BASE_SEPOLIA_USDC_ASSET,
   DEFAULT_DEMO_CEP,
+  FREE_ONLY_PRODUCT_ID,
   HEADPHONE_PRODUCT_ID,
   aggregatorCouponsResponseSchema,
   applicableCouponsResponseSchema,
@@ -276,6 +277,43 @@ describe('Seller API — entrega após pagamento válido (facilitador mockado)',
     const parsedUnknown = applicableCouponsResponseSchema.parse(await resUnknown.json());
     expect(parsedUnknown.appliedCouponCode).toBeNull();
     expect(parsedUnknown.subtotalCents).toBe(15_000);
+
+    // Tentativa de adulterar basePriceCents para produto conhecido é ignorada (usa preço oficial da fixture)
+    const resTampered = await app.request('/loja/cupons/aplicaveis', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'payment-signature': paymentHeader,
+      },
+      body: JSON.stringify({
+        storeId: 'loja-b',
+        productId: HEADPHONE_PRODUCT_ID,
+        basePriceCents: 10_000,
+      }),
+    });
+    expect(resTampered.status).toBe(200);
+    const parsedTampered = applicableCouponsResponseSchema.parse(await resTampered.json());
+    expect(parsedTampered.basePriceCents).toBe(21_000);
+    expect(parsedTampered.discountCents).toBe(3_000);
+    expect(parsedTampered.subtotalCents).toBe(18_000);
+
+    // Produto conhecido sem cupom também usa preço oficial da listagem (não aceita basePriceCents adulterado)
+    const resTamperedFree = await app.request('/loja/cupons/aplicaveis', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'payment-signature': paymentHeader,
+      },
+      body: JSON.stringify({
+        storeId: 'loja-a',
+        productId: FREE_ONLY_PRODUCT_ID,
+        basePriceCents: 500,
+      }),
+    });
+    expect(resTamperedFree.status).toBe(200);
+    const parsedTamperedFree = applicableCouponsResponseSchema.parse(await resTamperedFree.json());
+    expect(parsedTamperedFree.basePriceCents).toBe(3_500);
+    expect(parsedTamperedFree.subtotalCents).toBe(3_500);
   });
 
   it('POST /entregas/cotacoes retorna cotações de entrega (A vence) e retirada (B vence)', async () => {

@@ -166,6 +166,10 @@ export class AppStack extends Stack {
 
     const defaultStage = this.httpApi.defaultStage?.node.defaultChild;
     if (defaultStage instanceof apigwv2.CfnStage) {
+      defaultStage.defaultRouteSettings = {
+        throttlingRateLimit: 20,
+        throttlingBurstLimit: 40,
+      };
       defaultStage.accessLogSettings = {
         destinationArn: this.apiAccessLogGroup.logGroupArn,
         format: JSON.stringify({
@@ -231,6 +235,8 @@ export class AppStack extends Stack {
       logGroup: buyerWorkerResources.logGroup,
       timeout: Duration.seconds(120),
       memorySize: 512,
+      // Evita retries automáticos assíncronos da Lambda que poderiam duplicar compras x402 após timeout
+      retryAttempts: 0,
       bundling: {
         format: OutputFormat.ESM,
         target: 'node24',

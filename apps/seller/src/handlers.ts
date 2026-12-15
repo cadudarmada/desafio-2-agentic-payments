@@ -147,29 +147,41 @@ export function handlePostApplicableCoupons(
     (activeSet.has(storeId) ? PROMOTIONAL_APPLICABLE_COUPONS[key] : undefined);
 
   if (!fixture) {
+    const officialListing =
+      CATALOG_OFFERS_FIXTURE.freeListings.find(
+        (item) => item.storeId === storeId && item.productId === productId,
+      ) ??
+      (activeSet.has(storeId)
+        ? PROMOTIONAL_FREE_LISTINGS.find(
+            (item) => item.storeId === storeId && item.productId === productId,
+          )
+        : undefined);
+    const effectiveBasePriceCents = officialListing?.basePriceCents ?? basePriceCents;
     return {
       ok: true,
       data: applicableCouponsResponseSchema.parse({
         storeId,
         productId,
-        basePriceCents,
+        basePriceCents: effectiveBasePriceCents,
         appliedCouponCode: null,
         discountCents: 0,
-        subtotalCents: basePriceCents,
+        subtotalCents: effectiveBasePriceCents,
         updatedAt: FIXTURE_UPDATED_AT,
       }),
     };
   }
 
-  const discountCents = Math.min(fixture.discountCents, basePriceCents);
-  const subtotalCents = basePriceCents - discountCents;
+  // Usa sempre o preço base oficial da fixture para impedir adulteração pelo cliente/LLM
+  const officialBasePriceCents = fixture.basePriceCents;
+  const discountCents = Math.min(fixture.discountCents, officialBasePriceCents);
+  const subtotalCents = officialBasePriceCents - discountCents;
 
   return {
     ok: true,
     data: applicableCouponsResponseSchema.parse({
       storeId,
       productId,
-      basePriceCents,
+      basePriceCents: officialBasePriceCents,
       appliedCouponCode: discountCents > 0 ? fixture.appliedCouponCode : null,
       discountCents,
       subtotalCents,

@@ -29,13 +29,16 @@ export interface WorkerDependencies {
 
 export interface WorkerExecutionResult {
   readonly taskId: string;
-  readonly status: 'completed' | 'failed';
+  readonly status: 'completed' | 'failed' | 'skipped';
 }
 
 function toSafeErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) {
-    // Evita vazar tokens ou payloads de assinatura caso algum cliente externo os ecoe
-    return error.message.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 300);
+    // Evita vazar tokens Bearer, JWTs crus ou payloads de assinatura caso algum cliente externo os ecoe
+    return error.message
+      .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+      .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]')
+      .slice(0, 300);
   }
   return 'Buyer worker failed unexpectedly';
 }
@@ -53,6 +56,12 @@ export async function processBuyerTask(
   const taskRecord = await deps.repository.getTaskRecord(taskId);
   if (!taskRecord) {
     throw new Error(`Task not found: ${taskId}`);
+  }
+
+  // Garante execução no máximo uma vez por taskId (idempotência contra entregas duplicadas)
+  const claimed = await deps.repository.claimTaskExecution(taskId, now());
+  if (!claimed) {
+    return { taskId, status: 'skipped' };
   }
 
   try {

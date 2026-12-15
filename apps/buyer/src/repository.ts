@@ -45,6 +45,7 @@ export type AtomicReservationResult =
 
 export interface BuyerRepository {
   createTask(params: CreateTaskParams): Promise<StoredTaskItem>;
+  claimTaskExecution(taskId: string, startedAt: string): Promise<boolean>;
   getTaskRecord(taskId: string): Promise<StoredTaskItem | null>;
   getTaskStatus(taskId: string): Promise<TaskStatusResponse | null>;
   reserveBudgetAtomic(
@@ -195,6 +196,30 @@ export class DynamoBuyerRepository implements BuyerRepository {
     };
   }
 
+  async claimTaskExecution(taskId: string, startedAt: string): Promise<boolean> {
+    try {
+      await this.docClient.send(
+        new UpdateCommand({
+          TableName: this.tasksTableName,
+          Key: { taskId },
+          UpdateExpression: 'SET executionStartedAt = :startedAt, updatedAt = :startedAt',
+          ConditionExpression: '#status = :running AND attribute_not_exists(executionStartedAt)',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':running': 'running',
+            ':startedAt': startedAt,
+          },
+        }),
+      );
+      return true;
+    } catch (error: unknown) {
+      if (isConditionalCheckFailed(error)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
   async getTaskRecord(taskId: string): Promise<StoredTaskItem | null> {
     const response = await this.docClient.send(
       new GetCommand({
@@ -219,6 +244,7 @@ export class DynamoBuyerRepository implements BuyerRepository {
       status: task.status,
       budgetUsdc: formatUsdc(task.taskBudgetUnits),
       totalSpentUsdc: formatUsdc(task.confirmedSpentUnits),
+      pendingReservedUsdc: formatUsdc(task.pendingReservedUnits),
       result: task.result,
       decisions,
       errorMessage: task.errorMessage,

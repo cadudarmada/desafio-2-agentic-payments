@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { CatalogStoresResponse, TaskStatusResponse } from '@agentic-shop/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SessionExpiredError, type WebApiClient } from '../src/api.js';
+import { PollingCancelledError, SessionExpiredError, type WebApiClient } from '../src/api.js';
 import { clearSession, saveSession } from '../src/auth.js';
 import { loadWebConfig } from '../src/config.js';
 import { renderFormattedAnswer } from '../src/format-answer.js';
@@ -352,5 +352,120 @@ describe('Interactive Web UI — login gate, sidebar toggles, presets, clear & a
     expect(container.querySelectorAll('strong')).toHaveLength(3);
     expect(container.textContent).not.toContain('\\n');
     expect(container.textContent).not.toContain('**');
+  });
+
+  it('cancels active polling on Limpar consulta, renders reconciliation warning and surfaces wallet load failure', async () => {
+    const root = document.querySelector<HTMLElement>('#app');
+    if (!root) throw new Error('Missing #app');
+
+    saveSession(
+      { accessToken: 'valid-access-token', expiresAtMs: Date.now() + 3_600_000 },
+      window.sessionStorage,
+    );
+
+    let capturedSignal: AbortSignal | undefined;
+    let rejectPoll: ((reason: unknown) => void) | undefined;
+
+    const fetchWalletBalance = vi
+      .fn<WebApiClient['fetchWalletBalance']>()
+      .mockRejectedValueOnce(new Error('RPC offline'))
+      .mockResolvedValueOnce({
+        address: BUYER_WALLET,
+        balanceUsdc: '19.50',
+        network: 'base-sepolia',
+      })
+      .mockRejectedValueOnce(new Error('RPC offline again'));
+
+    const pollTaskUntilDone = vi.fn<WebApiClient['pollTaskUntilDone']>((_id, _token, opts) => {
+      capturedSignal = opts?.signal;
+      opts?.onUpdate?.({
+        taskId: 'task-reconcile',
+        task: 'Fone com entrega',
+        status: 'running',
+        budgetUsdc: '0.05',
+        totalSpentUsdc: '0',
+        pendingReservedUsdc: '0.02',
+        result: null,
+        decisions: [
+          {
+            taskId: 'task-reconcile',
+            route: '/entregas/cotacoes',
+            amountUsdc: '0.02',
+            decision: 'reconciliation_pending',
+            reasonCode: null,
+            balanceBeforeUsdc: '0.03',
+            balanceAfterUsdc: '0.03',
+            timestamp: NOW,
+          },
+        ],
+        errorMessage: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      return new Promise<TaskStatusResponse>((_resolve, reject) => {
+        rejectPoll = reject;
+        opts?.signal?.addEventListener('abort', () => {
+          reject(new PollingCancelledError());
+        });
+      });
+    });
+
+    const apiClient: WebApiClient = {
+      fetchCatalogStores: vi.fn(() => Promise.resolve(makeCatalog([]))),
+      updateCatalogStores: vi.fn(),
+      fetchWalletBalance,
+      createTask: vi.fn(() =>
+        Promise.resolve({ taskId: 'task-reconcile', status: 'running' as const, createdAt: NOW }),
+      ),
+      getTaskStatus: vi.fn(),
+      pollTaskUntilDone,
+    };
+
+    const { ready } = mountApp(root, {
+      config: TEST_CONFIG,
+      apiClient,
+      storage: window.sessionStorage,
+      navigate: vi.fn(),
+    });
+    await ready;
+
+    // 1. Falha inicial no saldo da carteira aparece de forma visível (sem silenciar)
+    expect(root.querySelector('[data-testid="wallet-balance"]')?.textContent).toBe(
+      'Falha ao atualizar saldo',
+    );
+
+    // 2. Refresh bem-sucedido mostra saldo; falha seguinte marca como desatualizado
+    root.querySelector<HTMLButtonElement>('[data-testid="refresh-wallet-balance"]')?.click();
+    await flushMicrotasks();
+    expect(root.querySelector('[data-testid="wallet-balance"]')?.textContent).toBe(
+      'Saldo da carteira: 19.50 USDC',
+    );
+
+    root.querySelector<HTMLButtonElement>('[data-testid="refresh-wallet-balance"]')?.click();
+    await flushMicrotasks();
+    expect(root.querySelector('[data-testid="wallet-balance"]')?.textContent).toBe(
+      'Saldo da carteira: 19.50 USDC (desatualizado)',
+    );
+
+    // 3. Dispara tarefa -> exibe aviso de reconciliação pendente -> Limpar consulta aborta polling
+    const taskInput = root.querySelector<HTMLTextAreaElement>('#task-input');
+    if (taskInput) taskInput.value = 'Fone com entrega';
+    root.querySelector<HTMLFormElement>('[data-testid="task-form"]')?.requestSubmit();
+    await flushMicrotasks();
+
+    expect(root.querySelector('[data-testid="reconciliation-warning"]')?.textContent).toContain(
+      'Reconciliação pendente: 0.02 USDC',
+    );
+    expect(capturedSignal?.aborted).toBe(false);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="clear-query"]')?.click();
+    await flushMicrotasks();
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(rejectPoll).toBeDefined();
+    expect(root.querySelector('[data-testid="reconciliation-warning"]')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="submit-task"]')?.disabled).toBe(
+      false,
+    );
   });
 });

@@ -25,6 +25,7 @@ import type {
 export class InMemoryBuyerRepository implements BuyerRepository {
   private readonly tasks = new Map<string, StoredTaskItem>();
   private readonly decisions = new Map<string, PaymentDecisionRecord[]>();
+  private readonly claimedTasks = new Set<string>();
 
   createTask(params: CreateTaskParams): Promise<StoredTaskItem> {
     if (this.tasks.has(params.taskId)) {
@@ -49,6 +50,16 @@ export class InMemoryBuyerRepository implements BuyerRepository {
     return Promise.resolve(item);
   }
 
+  claimTaskExecution(taskId: string, startedAt: string): Promise<boolean> {
+    const task = this.tasks.get(taskId);
+    if (task?.status !== 'running' || this.claimedTasks.has(taskId)) {
+      return Promise.resolve(false);
+    }
+    this.claimedTasks.add(taskId);
+    this.tasks.set(taskId, { ...task, updatedAt: startedAt });
+    return Promise.resolve(true);
+  }
+
   getTaskRecord(taskId: string): Promise<StoredTaskItem | null> {
     return Promise.resolve(this.tasks.get(taskId) ?? null);
   }
@@ -63,6 +74,7 @@ export class InMemoryBuyerRepository implements BuyerRepository {
         status: task.status,
         budgetUsdc: formatUsdc(task.taskBudgetUnits),
         totalSpentUsdc: formatUsdc(task.confirmedSpentUnits),
+        pendingReservedUsdc: formatUsdc(task.pendingReservedUnits),
         result: task.result,
         decisions: [...(this.decisions.get(taskId) ?? [])],
         errorMessage: task.errorMessage,
