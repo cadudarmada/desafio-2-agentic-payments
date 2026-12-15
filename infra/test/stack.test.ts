@@ -180,6 +180,10 @@ describe('AppStack infrastructure assertions', () => {
 
     template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
+      DefaultRouteSettings: {
+        ThrottlingRateLimit: 20,
+        ThrottlingBurstLimit: 40,
+      },
       AccessLogSettings: {
         DestinationArn: Match.anyValue(),
         Format: Match.stringLikeRegexp('\\$context\\.requestId'),
@@ -223,6 +227,11 @@ describe('AppStack infrastructure assertions', () => {
 
   it('provisions Node.js 24 Lambdas with scoped Bedrock/Invoke permissions and no hardcoded secrets', () => {
     template.resourceCountIs('AWS::Lambda::Function', 3);
+
+    // Worker assíncrono não faz retries automáticos (evita duplicação de pagamentos x402)
+    template.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      MaximumRetryAttempts: 0,
+    });
 
     const functions = template.findResources('AWS::Lambda::Function') as Record<
       string,

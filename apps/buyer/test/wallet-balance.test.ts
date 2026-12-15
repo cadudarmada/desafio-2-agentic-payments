@@ -36,6 +36,7 @@ describe('GET /wallet/balance & createKmsWalletBalanceReader', () => {
 
     // 19.95 USDC = 19_950_000 = 0x13069b0
     const fetchMock = vi.fn((_input: string | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
       const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
         method?: string;
         params?: [{ to?: string; data?: string }, string];

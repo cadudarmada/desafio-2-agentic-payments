@@ -23,6 +23,13 @@ export class SessionExpiredError extends Error {
   }
 }
 
+export class PollingCancelledError extends Error {
+  constructor() {
+    super('Consulta cancelada pelo usuário.');
+    this.name = 'PollingCancelledError';
+  }
+}
+
 /**
  * Sanitiza mensagens de erro antes de renderizá-las na UI, removendo Bearer tokens e JWTs.
  */
@@ -44,13 +51,18 @@ export interface WebApiClient {
   ): Promise<CatalogStoresResponse>;
   fetchWalletBalance(accessToken: string): Promise<WalletBalanceResponse>;
   createTask(request: CreateTaskRequest, accessToken: string): Promise<CreateTaskAcceptedResponse>;
-  getTaskStatus(taskId: string, accessToken: string): Promise<TaskStatusResponse>;
+  getTaskStatus(
+    taskId: string,
+    accessToken: string,
+    signal?: AbortSignal,
+  ): Promise<TaskStatusResponse>;
   pollTaskUntilDone(
     taskId: string,
     accessToken: string,
     options?: {
       readonly intervalMs?: number;
       readonly maxAttempts?: number;
+      readonly signal?: AbortSignal;
       readonly onUpdate?: (status: TaskStatusResponse) => void;
     },
   ): Promise<TaskStatusResponse>;
@@ -91,6 +103,32 @@ export function createWebApiClient(params: {
       throw new Error(await readErrorSummary(res));
     }
     return res.json();
+  }
+
+  async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      throw new PollingCancelledError();
+    }
+    if (!signal) {
+      await sleep(ms);
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        reject(new PollingCancelledError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      void sleep(ms).then(
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
   }
 
   return {
@@ -139,10 +177,15 @@ export function createWebApiClient(params: {
       return createTaskAcceptedResponseSchema.parse(data);
     },
 
-    async getTaskStatus(taskId: string, accessToken: string): Promise<TaskStatusResponse> {
+    async getTaskStatus(
+      taskId: string,
+      accessToken: string,
+      signal?: AbortSignal,
+    ): Promise<TaskStatusResponse> {
       const data = await requestJson(`/tasks/${encodeURIComponent(taskId)}`, {
         method: 'GET',
         headers: { authorization: `Bearer ${accessToken}` },
+        ...(signal !== undefined ? { signal } : {}),
       });
       return taskStatusResponseSchema.parse(data);
     },
@@ -150,15 +193,30 @@ export function createWebApiClient(params: {
     async pollTaskUntilDone(taskId, accessToken, options = {}): Promise<TaskStatusResponse> {
       const intervalMs = options.intervalMs ?? 1200;
       const maxAttempts = options.maxAttempts ?? 60;
+      const signal = options.signal;
 
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        const status = await this.getTaskStatus(taskId, accessToken);
+        if (signal?.aborted) {
+          throw new PollingCancelledError();
+        }
+        let status: TaskStatusResponse;
+        try {
+          status = await this.getTaskStatus(taskId, accessToken, signal);
+        } catch (error: unknown) {
+          if (signal?.aborted) {
+            throw new PollingCancelledError();
+          }
+          throw error;
+        }
+        if (signal?.aborted) {
+          throw new PollingCancelledError();
+        }
         options.onUpdate?.(status);
         if (status.status !== 'running') {
           return status;
         }
         if (attempt + 1 < maxAttempts) {
-          await sleep(intervalMs);
+          await sleepWithAbort(intervalMs, signal);
         }
       }
 

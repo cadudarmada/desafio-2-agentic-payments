@@ -163,6 +163,7 @@ export function createBuyerApiApp(options: BuyerApiAppOptions): BuyerApiApp {
       status: taskRecord.status,
       budgetUsdc: formatUsdc(taskRecord.taskBudgetUnits),
       totalSpentUsdc: formatUsdc(taskRecord.confirmedSpentUnits),
+      pendingReservedUsdc: formatUsdc(taskRecord.pendingReservedUnits),
       result: taskRecord.result,
       decisions,
       errorMessage: taskRecord.errorMessage,

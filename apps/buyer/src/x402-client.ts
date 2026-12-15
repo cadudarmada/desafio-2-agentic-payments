@@ -24,6 +24,8 @@ import type { BuyerRepository } from './repository.js';
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
+export const DEFAULT_SELLER_TIMEOUT_MS = 15_000;
+
 export interface GuardedSellerClientOptions {
   readonly sellerApiUrl: string;
   readonly expectedPayTo: string;
@@ -32,6 +34,7 @@ export interface GuardedSellerClientOptions {
   readonly repository: BuyerRepository;
   readonly signer: ClientEvmSigner;
   readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
   readonly now?: () => string;
   readonly nextDecisionId?: () => string;
 }
@@ -84,18 +87,21 @@ function buildUrl(
 function buildRequestInit(
   method: 'GET' | 'POST',
   body: unknown,
+  timeoutMs: number,
   extraHeaders?: Readonly<Record<string, string>>,
 ): RequestInit {
   const headers: Record<string, string> = { ...extraHeaders };
+  const signal = AbortSignal.timeout(timeoutMs);
   if (method === 'POST') {
     headers['content-type'] = 'application/json';
     return {
       method,
       headers,
       body: JSON.stringify(body ?? {}),
+      signal,
     };
   }
-  return { method, headers };
+  return { method, headers, signal };
 }
 
 /**
@@ -107,6 +113,7 @@ export function createGuardedSellerClient(
   options: GuardedSellerClientOptions,
 ): GuardedSellerClient {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SELLER_TIMEOUT_MS;
   const now = options.now ?? (() => new Date().toISOString());
   const nextDecisionId = options.nextDecisionId ?? (() => `${now()}#${randomUUID()}`);
   const expectedAsset = options.expectedAsset ?? BASE_SEPOLIA_USDC_ASSET;
@@ -120,7 +127,7 @@ export function createGuardedSellerClient(
   return {
     async fetchOffers(): Promise<OffersResponse> {
       const url = buildUrl(options.sellerApiUrl, '/ofertas');
-      const res = await fetchImpl(url, { method: 'GET' });
+      const res = await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) {
         throw new Error(`Failed to fetch /ofertas: HTTP ${String(res.status)}`);
       }
@@ -129,7 +136,10 @@ export function createGuardedSellerClient(
 
     async callPaidEndpoint<T>(params: PaidCallParams<T>): Promise<PaidCallResult<T>> {
       const url = buildUrl(options.sellerApiUrl, params.route, params.query);
-      const initialRes = await fetchImpl(url, buildRequestInit(params.method, params.body));
+      const initialRes = await fetchImpl(
+        url,
+        buildRequestInit(params.method, params.body, timeoutMs),
+      );
 
       if (initialRes.status === 200) {
         const data = params.responseSchema.parse(await initialRes.json());
@@ -286,15 +296,37 @@ export function createGuardedSellerClient(
         };
       }
 
+      async function recordReconciliationPending(txHash?: string): Promise<void> {
+        try {
+          await options.repository.recordDecision(
+            nextDecisionId(),
+            buildPaymentDecisionRecord({
+              taskId: params.taskId,
+              route: params.route,
+              amountUnits: guardDecision.amountUnits,
+              decision: 'reconciliation_pending',
+              reasonCode: null,
+              balanceBeforeUnits: balanceAfterReserve,
+              balanceAfterUnits: balanceAfterReserve,
+              timestamp: now(),
+              ...(txHash !== undefined ? { txHash } : {}),
+            }),
+          );
+        } catch {
+          // Best-effort: nunca libera a reserva nem mascara a necessidade de reconciliação
+        }
+      }
+
       // 5. Envia requisição assinada; após este ponto, só libera reserva em rejeição explícita sem liquidação
       let paidRes: Response;
       try {
         paidRes = await fetchImpl(
           url,
-          buildRequestInit(params.method, params.body, signatureHeaders),
+          buildRequestInit(params.method, params.body, timeoutMs, signatureHeaders),
         );
       } catch {
         // Erro de rede/timeout após envio do pagamento é ambíguo: mantém reserva pendente para reconciliação
+        await recordReconciliationPending();
         return {
           ok: false,
           feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
@@ -346,6 +378,7 @@ export function createGuardedSellerClient(
           };
         }
 
+        await recordReconciliationPending(settledTxHash);
         return {
           ok: false,
           feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
@@ -358,6 +391,7 @@ export function createGuardedSellerClient(
       try {
         data = params.responseSchema.parse(await paidRes.json());
       } catch {
+        await recordReconciliationPending(settledTxHash);
         return {
           ok: false,
           feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },
@@ -387,6 +421,7 @@ export function createGuardedSellerClient(
           }),
         );
       } catch {
+        await recordReconciliationPending(settledTxHash);
         return {
           ok: false,
           feedback: { approved: false, error: 'PAYMENT_RECONCILIATION_REQUIRED' },

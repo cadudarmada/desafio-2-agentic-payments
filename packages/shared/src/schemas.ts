@@ -215,6 +215,7 @@ export const paymentDecisionOutcomeSchema = z.enum([
   'blocked',
   'confirmed',
   'released',
+  'reconciliation_pending',
 ]);
 export type PaymentDecisionOutcome = z.infer<typeof paymentDecisionOutcomeSchema>;
 
@@ -268,6 +269,7 @@ export const taskStatusResponseSchema = z.object({
   status: taskStatusSchema,
   budgetUsdc: usdcDecimalSchema,
   totalSpentUsdc: usdcDecimalSchema,
+  pendingReservedUsdc: usdcDecimalSchema.optional(),
   result: taskResultSummarySchema.nullable(),
   decisions: z.array(paymentDecisionRecordSchema),
   errorMessage: z.string().min(1).nullable(),

@@ -2,13 +2,19 @@ import {
   DEFAULT_BUDGET_USDC,
   evmAddressSchema,
   formatBrlFromCents,
+  parseUsdc,
   txHashSchema,
   type CatalogStoresResponse,
   type PromotionalStoreId,
   type TaskStatusResponse,
   type WalletBalanceResponse,
 } from '@agentic-shop/shared';
-import { SessionExpiredError, sanitizeUiError, type WebApiClient } from './api.js';
+import {
+  PollingCancelledError,
+  SessionExpiredError,
+  sanitizeUiError,
+  type WebApiClient,
+} from './api.js';
 import {
   buildLogoutUrl,
   clearSession,
@@ -70,10 +76,19 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
   let catalog: CatalogStoresResponse | null = null;
   let walletBalance: WalletBalanceResponse | null = null;
   let isLoadingWallet = false;
+  let walletLoadFailed = false;
   let currentTask: TaskStatusResponse | null = null;
   let submittedPromoStoreNames: readonly string[] | null = null;
   let bannerError: string | null = null;
   let togglingStoreId: PromotionalStoreId | null = null;
+  let activePollController: AbortController | null = null;
+
+  function cancelActivePolling(): void {
+    if (activePollController) {
+      activePollController.abort();
+      activePollController = null;
+    }
+  }
 
   function startLoginFlow(): void {
     void createLoginRedirectUrl(deps.config, deps.storage)
@@ -253,8 +268,10 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
     }
 
     function redirectToExpiredLogin(message: string): void {
+      cancelActivePolling();
       clearSession(deps.storage);
       walletBalance = null;
+      walletLoadFailed = false;
       currentTask = null;
       submittedPromoStoreNames = null;
       bannerError = sanitizeUiError(message);
@@ -276,10 +293,11 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
         addrLink.rel = 'noopener noreferrer';
         addrLink.title = walletBalance.address;
 
+        const staleSuffix = walletLoadFailed ? ' (desatualizado)' : '';
         const balSpan = el(
           'span',
           'wallet-balance-text',
-          `Saldo da carteira: ${formatDisplayUsdc(walletBalance.balanceUsdc)} USDC`,
+          `Saldo da carteira: ${formatDisplayUsdc(walletBalance.balanceUsdc)} USDC${staleSuffix}`,
         );
         balSpan.dataset.testid = 'wallet-balance';
 
@@ -288,7 +306,11 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
         const loadingSpan = el(
           'span',
           'muted wallet-balance-text',
-          isLoadingWallet ? 'Carregando saldo...' : 'Saldo indisponível',
+          isLoadingWallet
+            ? 'Carregando saldo...'
+            : walletLoadFailed
+              ? 'Falha ao atualizar saldo'
+              : 'Saldo indisponível',
         );
         loadingSpan.dataset.testid = 'wallet-balance';
         walletChip.append(loadingSpan);
@@ -315,12 +337,13 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
       renderWalletChip();
       try {
         walletBalance = await deps.apiClient.fetchWalletBalance(session.accessToken);
+        walletLoadFailed = false;
       } catch (error: unknown) {
         if (error instanceof SessionExpiredError) {
           redirectToExpiredLogin(error.message);
           return;
         }
-        // Mantém a UI utilizável se o RPC público oscilar temporariamente
+        walletLoadFailed = true;
       } finally {
         isLoadingWallet = false;
         if (getActiveSession(deps.storage)) {
@@ -450,6 +473,25 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
       metrics.append(spentMetric, winnerMetric);
       resultBody.append(metrics);
 
+      const pendingUnits =
+        currentTask.pendingReservedUsdc !== undefined
+          ? parseUsdc(currentTask.pendingReservedUsdc)
+          : 0n;
+      const hasPendingReconciliation =
+        pendingUnits > 0n ||
+        currentTask.decisions.some((dec) => dec.decision === 'reconciliation_pending');
+
+      if (hasPendingReconciliation) {
+        const pendingLabel = currentTask.pendingReservedUsdc ?? '0';
+        const reconciliationAlert = el(
+          'div',
+          'alert',
+          `Reconciliação pendente: ${pendingLabel} USDC permanece reservado para evitar gasto duplo após resposta ambígua.`,
+        );
+        reconciliationAlert.dataset.testid = 'reconciliation-warning';
+        resultBody.append(reconciliationAlert);
+      }
+
       if (currentTask.result) {
         const answerBox = el('div', 'answer-content');
         answerBox.dataset.testid = 'task-answer';
@@ -543,8 +585,10 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
     }
 
     authBtn.addEventListener('click', () => {
+      cancelActivePolling();
       clearSession(deps.storage);
       walletBalance = null;
+      walletLoadFailed = false;
       currentTask = null;
       submittedPromoStoreNames = null;
       bannerError = null;
@@ -553,6 +597,8 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
     });
 
     clearBtn.addEventListener('click', () => {
+      cancelActivePolling();
+      submitBtn.disabled = false;
       taskInput.value = '';
       budgetInput.value = DEFAULT_BUDGET_USDC;
       currentTask = null;
@@ -579,6 +625,10 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
           return;
         }
 
+        cancelActivePolling();
+        const controller = new AbortController();
+        activePollController = controller;
+
         submittedPromoStoreNames = catalog
           ? catalog.stores.filter((store) => store.enabled).map((store) => store.storeName)
           : [];
@@ -591,10 +641,15 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
             { task: taskText, budgetUsdc: budgetText },
             session.accessToken,
           );
+          if (controller.signal.aborted) {
+            return;
+          }
 
           await deps.apiClient.pollTaskUntilDone(accepted.taskId, session.accessToken, {
             ...(deps.pollIntervalMs !== undefined ? { intervalMs: deps.pollIntervalMs } : {}),
+            signal: controller.signal,
             onUpdate: (status) => {
+              if (controller.signal.aborted) return;
               currentTask = status;
               renderAuditPanel();
             },
@@ -603,10 +658,16 @@ export function mountApp(root: HTMLElement, deps: MountAppDeps): { readonly read
           // Atualiza automaticamente o saldo da carteira KMS após a conclusão da tarefa
           await refreshWalletBalance();
         } catch (error: unknown) {
+          if (error instanceof PollingCancelledError || controller.signal.aborted) {
+            return;
+          }
           handleApiFailure(error);
         } finally {
-          if (getActiveSession(deps.storage)) {
-            submitBtn.disabled = false;
+          if (activePollController === controller) {
+            activePollController = null;
+            if (getActiveSession(deps.storage)) {
+              submitBtn.disabled = false;
+            }
           }
         }
       })();

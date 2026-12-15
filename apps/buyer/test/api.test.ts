@@ -398,7 +398,25 @@ describe('Buyer Worker handler e configuração', () => {
     expect(completed?.status).toBe('completed');
     expect(completed?.totalSpentUsdc).toBe('0');
 
-    // Simula falha sanitizando token Bearer se aparecer na mensagem de erro
+    // Reexecução duplicada do mesmo taskId é ignorada (idempotência contra retries assíncronos)
+    const duplicateResult = await processBuyerTask(
+      { taskId: 'task-w1' },
+      {
+        repository: repo,
+        bedrockClient,
+        kmsClient,
+        buyerKmsKeyId: 'alias/agentic-shop-buyer',
+        sellerApiUrl: 'http://seller.local',
+        sellerPayTo: SELLER_PAY_TO,
+        bedrockModelId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+        maxGlobalBudgetUnits: parseUsdc('0.10'),
+        now: () => NOW,
+      },
+    );
+    expect(duplicateResult).toEqual({ taskId: 'task-w1', status: 'skipped' });
+
+    // Simula falha sanitizando token Bearer e JWT cru se aparecerem na mensagem de erro
+    const dynamicRawJwt = ['eyJhbGciOiJSUzI1NiJ9', 'eyJzdWIiOiJ1c2VyLTEifQ', 'sig_xyz'].join('.');
     await repo.createTask({
       taskId: 'task-w2',
       task: 'Falha',
@@ -411,7 +429,9 @@ describe('Buyer Worker handler e configuração', () => {
         repository: repo,
         bedrockClient,
         kmsClient: {
-          send: vi.fn(() => Promise.reject(new Error('Upstream failed with Bearer secret123'))),
+          send: vi.fn(() =>
+            Promise.reject(new Error(`Upstream failed with Bearer secret123 and ${dynamicRawJwt}`)),
+          ),
         },
         buyerKmsKeyId: 'alias/agentic-shop-buyer',
         sellerApiUrl: 'http://seller.local',
@@ -424,7 +444,9 @@ describe('Buyer Worker handler e configuração', () => {
     expect(failedResult).toEqual({ taskId: 'task-w2', status: 'failed' });
     const failed = await repo.getTaskStatus('task-w2');
     expect(failed?.errorMessage).toContain('Bearer [REDACTED]');
+    expect(failed?.errorMessage).toContain('[REDACTED_JWT]');
     expect(failed?.errorMessage).not.toContain('secret123');
+    expect(failed?.errorMessage).not.toContain('sig_xyz');
 
     await expect(
       processBuyerTask(

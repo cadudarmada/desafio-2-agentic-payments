@@ -10,6 +10,7 @@ import { deriveAddressFromSpkiDer, type KmsSignerClient } from './kms-signer.js'
 import type { FetchLike } from './x402-client.js';
 
 export const DEFAULT_BASE_SEPOLIA_RPC_URL = 'https://sepolia.base.org' as const;
+export const DEFAULT_RPC_TIMEOUT_MS = 5_000;
 
 const ERC20_BALANCE_OF_ABI = parseAbi(['function balanceOf(address owner) view returns (uint256)']);
 
@@ -23,6 +24,7 @@ export interface CreateKmsWalletBalanceReaderParams {
   readonly rpcUrl?: string;
   readonly usdcAssetAddress?: Address;
   readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
 }
 
 interface JsonRpcResponse {
@@ -40,6 +42,7 @@ export function createKmsWalletBalanceReader(
   const rpcUrl = params.rpcUrl ?? DEFAULT_BASE_SEPOLIA_RPC_URL;
   const usdcAssetAddress = params.usdcAssetAddress ?? BASE_SEPOLIA_USDC_ASSET;
   const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = params.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
   let cachedAddress: Address | undefined;
 
@@ -73,6 +76,7 @@ export function createKmsWalletBalanceReader(
           method: 'eth_call',
           params: [{ to: usdcAssetAddress, data: callData }, 'latest'],
         }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (!rpcResponse.ok) {
