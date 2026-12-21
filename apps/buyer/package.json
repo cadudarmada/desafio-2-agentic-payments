@@ -10,11 +10,11 @@
     "@aws-sdk/client-kms": "3.1189.0",
     "@aws-sdk/client-lambda": "3.1189.0",
     "@aws-sdk/lib-dynamodb": "3.1189.0",
-    "@hono/aws-lambda": "1.0.2",
+    "@hono/aws-lambda": "1.0.3",
     "@x402/core": "2.34.0",
     "@x402/evm": "2.34.0",
     "aws-jwt-verify": "5.2.1",
-    "hono": "4.13.24",
+    "hono": "4.13.27",
     "viem": "2.58.13",
     "zod": "4.6.7"
   }
