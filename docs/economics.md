@@ -12,7 +12,7 @@ Estudo de viabilidade financeira para operação em produção de **1 endpoint p
 - **Preço unitário praticado:** **US$ 0,03** (`30.000` unidades mínimas USDC) por consulta liquidada.
 - **Região AWS:** `us-east-1` (N. Virginia), preços *on-demand* sem aplicar créditos promocionais ou free tier AWS (modelagem conservadora).
 - **Fluxo x402 por compra:** 2 requisições HTTP ao seller (1ª retorna `402 Payment Required`, 2ª envia `PAYMENT-SIGNATURE` e retorna `200 OK` após `verify` + `settle`).
-- **Facilitador na Base Mainnet:** Coinbase Developer Platform (CDP) x402 Facilitator — verificação gratuita, primeiras `1.000` liquidações/mês gratuitas e **`US$ 0,01` por liquidação excedente** (incluindo gas L2 patrocinado).
+- **Facilitador na Base Mainnet:** Coinbase Developer Platform (CDP) x402 Facilitator — verificação gratuita, primeiras `1.000` liquidações/mês gratuitas e **`US$ 0,001` por liquidação excedente** (incluindo gas L2 patrocinado; referência de 04/12/2026).
 - **Inferência do buyer:** Amazon Bedrock com **Anthropic Claude Haiku 4.5** (`us.anthropic.claude-haiku-4-5-20251001-v1:0`), estimando média de 3 turnos Converse API por tarefa (`2.500` tokens de entrada + `400` tokens de saída).
 - **Custódia do buyer:** 1 chave assimétrica AWS KMS (`ECC_SECG_P256K1`, `SIGN_VERIFY`) com 1 chamada `kms:Sign` por compra liquidada (`kms:GetPublicKey` em cache na Lambda).
 - **Custo de dados do seller (hipótese operacional):** `US$ 50,00/mês` fixos (sincronização/manutenção de regras de cupons e SLA) + `US$ 0,001/consulta` de custo variável (integração upstream de elegibilidade de carrinho).
@@ -23,7 +23,8 @@ Estudo de viabilidade financeira para operação em produção de **1 endpoint p
 
 | Componente | Tarifa de referência | Fonte oficial |
 |---|---|---|
-| CDP x402 Facilitator (Base Mainnet) | Verify grátis; 1.000 liquidações/mês grátis; `US$ 0,01`/tx excedente | [Coinbase CDP x402 Pricing](https://docs.cdp.coinbase.com/x402/welcome) |
+| CDP x402 Facilitator (Base Mainnet) | Verify grátis; 1.000 liquidações/mês grátis; `US$ 0,001`/tx excedente (ref. 04/12/2026) | [Coinbase CDP x402 Facilitator](https://docs.cdp.coinbase.com/x402/seller/facilitator) |
+| Taxas de Rede Base (alternativa liquidação própria) | Gás L2 + publicação de dados na L1 (referência para self-hosted) | [Base Network Fees](https://docs.base.org/specifications/transactions/network-fees) |
 | Amazon Bedrock (Claude Haiku 4.5) | `US$ 1,00` / 1M input tokens · `US$ 5,00` / 1M output tokens | [Amazon Bedrock Pricing](https://aws.amazon.com/bedrock/pricing/) |
 | AWS KMS (`ECC_SECG_P256K1`) | `US$ 1,00`/mês por chave · `US$ 0,15` / 10.000 chamadas `Sign` assimétricas | [AWS KMS Pricing](https://aws.amazon.com/kms/pricing/) |
 | AWS Lambda (x86, `us-east-1`) | `US$ 0,20` / 1M requests · `US$ 0,0000166667` / GB-segundo | [AWS Lambda Pricing](https://aws.amazon.com/lambda/pricing/) |
@@ -40,21 +41,21 @@ Estudo de viabilidade financeira para operação em produção de **1 endpoint p
 | Item | 10.000 consultas/mês | 100.000 consultas/mês | Memória de cálculo |
 |---|---:|---:|---|
 | **Receita bruta (USDC)** | **US$ 300,00** | **US$ 3.000,00** | `volume × US$ 0,03` |
-| Liquidação x402 (CDP Base Mainnet) | US$ 90,00 | US$ 990,00 | `(volume − 1.000) × US$ 0,01` |
+| Liquidação x402 (CDP Base Mainnet) | US$ 9,00 | US$ 99,00 | `(volume − 1.000) × US$ 0,001` |
 | API Gateway HTTP API (2 req/compra) | US$ 0,02 | US$ 0,20 | `2 × volume × US$ 1,00 / 1M` |
 | Lambda Seller (256 MB, 300 ms, 2 inv/compra) | US$ 0,03 | US$ 0,29 | requests + `0,075 GB-s × 2 × volume` |
 | DynamoDB (leitura de catálogo) + Logs | US$ 0,02 | US$ 0,12 | `1 RRU/compra` + `~2 KB` log/compra |
 | **Subtotal AWS Seller** | **US$ 0,07** | **US$ 0,61** | Infra serverless escala quase linearmente |
 | Dados (fixo + variável upstream) | US$ 60,00 | US$ 150,00 | `US$ 50,00 + (volume × US$ 0,001)` |
-| **Custo total do Seller** | **US$ 150,07** | **US$ 1.140,61** | Soma de liquidação + AWS + dados |
-| **Resultado líquido mensal** | **+US$ 149,93** | **+US$ 1.859,39** | Receita − custo total |
-| **Margem operacional** | **49,98%** | **61,98%** | Resultado / receita |
-| **Preço de equilíbrio (*break-even*)** | **US$ 0,01501** | **US$ 0,01141** | Custo total / volume |
+| **Custo total do Seller** | **US$ 69,07** | **US$ 249,61** | Soma de liquidação + AWS + dados |
+| **Resultado líquido mensal** | **+US$ 230,93** | **+US$ 2.750,39** | Receita − custo total |
+| **Margem operacional** | **76,98%** | **91,68%** | Resultado / receita |
+| **Preço de equilíbrio (*break-even*)** | **US$ 0,00691** | **US$ 0,00250** | Custo total / volume |
 
 ### 3.2 Leitura econômica do Seller
-- A infraestrutura serverless AWS (`< 0,05%` da receita) é praticamente desprezível frente ao custo de liquidação do facilitador (`US$ 0,01/tx` acima de 1.000 tx/mês).
-- A **US$ 0,03**, o endpoint `POST /loja/cupons/aplicaveis` é rentável já em `10.000` consultas/mês (margem de **~50%**) e alcança **~62%** em `100.000` consultas/mês, pois o custo fixo de dados (`US$ 50/mês`) se dilui.
-- **Ponto de atenção para micro-rotas (ex.: `GET /agregador/cupons` a US$ 0,01):** usando o facilitador gerenciado CDP na Base Mainnet (`US$ 0,01/tx`), um endpoint precificado a `US$ 0,01` opera com **margem negativa** acima de `1.000` tx/mês. Para viabilizar rotas de `US$ 0,01` em produção, seria necessário: (a) ajustar o preço para `>= US$ 0,02`, (b) agrupar consultas em lote/assinatura pré-paga, ou (c) operar facilitador próprio pagando apenas gas L2 da Base Mainnet (tipicamente `< US$ 0,001/tx`).
+- A infraestrutura serverless AWS (`< 0,03%` da receita) é praticamente desprezível; os custos relevantes do seller são a manutenção/consulta de dados (`US$ 50/mês` + `US$ 0,001`/tx) e a liquidação CDP (`US$ 0,001`/tx acima de `1.000` tx/mês).
+- A **US$ 0,03**, o endpoint `POST /loja/cupons/aplicaveis` já opera com margem de **~77%** em `10.000` consultas/mês (`break-even` em `US$ 0,00691`) e alcança **~91,7%** em `100.000` consultas/mês (`break-even` em `US$ 0,00250`), com a diluição do custo fixo de dados.
+- **Viabilidade de micro-rotas (ex.: `GET /agregador/cupons` a US$ 0,01):** com o facilitador CDP a `US$ 0,001/tx`, mesmo um endpoint precificado a `US$ 0,01` tem margem positiva a partir de `~6.125` consultas/mês (ou ainda antes se o custo fixo de dados for compartilhado entre as 3 rotas). Em volumes muito altos, a alternativa de liquidação própria pagando apenas gás L2 + publicação L1 da Base pode reduzir ainda mais o custo variável.
 
 ---
 

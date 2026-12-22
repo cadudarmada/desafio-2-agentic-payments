@@ -101,7 +101,7 @@ describe('Interactive Web UI — login gate, sidebar toggles, presets, clear & a
     expect(ids).toContain('fone-entrega');
     expect(ids).toContain('teclado-entrega');
     expect(ids).toContain('mouse-entrega');
-    expect(ids).toContain('fone-preco-alvo');
+    expect(ids).not.toContain('fone-preco-alvo');
     expect(BUYER_ORDER_PRESETS.find((p) => p.id === 'fone-teto-apertado')?.subtitle).toBe(
       'Cenário B · Teto 0.03 USDC (bloqueia chamadas extras além do teto)',
     );

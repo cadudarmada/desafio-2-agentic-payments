@@ -33,6 +33,12 @@ Semgrep local (rode da raiz do repositório, como a CI):
 uvx semgrep scan --metrics=off --config p/default --config .semgrep/
 ```
 
+### Pipeline de PR (GitHub Actions + Ruleset `main`)
+
+Todos os PRs do repositório passam pelos 7 checks obrigatórios definidos em [`.github/rulesets/main.json`](.github/rulesets/main.json) (`quality`, `infra`, `semgrep`, `secrets`, `workflows`, `dependency-review` e `pr-title`), sem nenhum step de deploy ou credencial AWS:
+
+- Exemplo de PRs com a pipeline completa verde: [PR #11](https://github.com/cadudarmada/desafio-2-agentic-payments/pull/11) e [PR #12](https://github.com/cadudarmada/desafio-2-agentic-payments/pull/12) (squash merge obrigatório).
+
 ## Deploy (manual, nunca na CI)
 
 O deploy na AWS é sempre manual a partir do terminal do desenvolvedor — nenhum workflow de CI/CD contém `cdk deploy`, `cdk bootstrap` ou credenciais AWS:
@@ -166,7 +172,9 @@ Exemplo de payload decodificado do cabeçalho `PAYMENT-REQUIRED` (`POST /loja/cu
 
 **Registros reais da guarda (tarefa `8b3b8393-6836-4cfe-8e21-cf733c14f09d`, teto `0.03 USDC`):**
 
-1. **Compra autorizada e liquidada (`0.03 USDC`):**
+> **Ciclo do saldo disponível:** ao aprovar a compra (`decision: "approved"`), a reserva atômica no DynamoDB debita imediatamente o saldo disponível (`0.03 → 0`) **antes** da chamada `kms:Sign`. Após a liquidação on-chain, o evento `confirmed` converte a reserva pendente em gasto confirmado mantendo o saldo disponível em `0`.
+
+1. **Compra autorizada (`approved`: `0.03 → 0`) e liquidada (`confirmed`, `0.03 USDC`):**
 
 ```json
 {
@@ -199,7 +207,7 @@ Exemplo de payload decodificado do cabeçalho `PAYMENT-REQUIRED` (`POST /loja/cu
 
 ### 5. Viabilidade econômica e cenários
 
-- **Viabilidade econômica (Base Mainnet):** veja [`docs/economics.md`](docs/economics.md) — resumo para `POST /loja/cupons/aplicaveis` (`US$ 0,03`):
-  - `10.000` consultas/mês: receita `US$ 300,00`, custo seller `US$ 150,07`, resultado **`+US$ 149,93`** (break-even `US$ 0,01501`), custo total buyer `US$ 346,65` (`US$ 0,03467`/tarefa).
-  - `100.000` consultas/mês: receita `US$ 3.000,00`, custo seller `US$ 1.140,61`, resultado **`+US$ 1.859,39`** (break-even `US$ 0,01141`), custo total buyer `US$ 3.457,50` (`US$ 0,03458`/tarefa).
+- **Viabilidade econômica (Base Mainnet):** veja [`docs/economics.md`](docs/economics.md) — resumo para `POST /loja/cupons/aplicaveis` (`US$ 0,03`, facilitador CDP `US$ 0,001`/tx excedente):
+  - `10.000` consultas/mês: receita `US$ 300,00`, custo seller `US$ 69,07`, resultado **`+US$ 230,93`** (break-even `US$ 0,00691`), custo total buyer `US$ 346,65` (`US$ 0,03467`/tarefa).
+  - `100.000` consultas/mês: receita `US$ 3.000,00`, custo seller `US$ 249,61`, resultado **`+US$ 2.750,39`** (break-even `US$ 0,00250`), custo total buyer `US$ 3.457,50` (`US$ 0,03458`/tarefa).
 - **Cenários reproduzíveis na AWS:** veja [`docs/scenarios.md`](docs/scenarios.md) (Cenários A1/A2, B, C, preço alvo determinístico e lojas promocionais).
