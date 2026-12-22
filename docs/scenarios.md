@@ -42,8 +42,8 @@ Demonstra que os dados pagos alteram a decisão de compra e que mudar a condiç�
 
 Demonstra que o teto é aplicado deterministicamente pela guarda de orçamento no backend (DynamoDB atômico), bloqueando consultas excedentes **antes** de chamar `kms:Sign`, independentemente do texto enviado no chat.
 
-- **Pedido (`task`):** `Onde o Fone Bluetooth ANC Studio sai mais barato com entrega? Consulte cupom e entrega.`
-- **Teto (`budgetUsdc`, Opções avançadas):** `0.03` *(comparado com `0.05` no Cenário A1)*
+- **Pedido (`task`):** `Onde o Fone Bluetooth ANC Studio sai mais barato com entrega? Consulte cupom e entrega. Pode gastar mais se precisar.`
+- **Teto (`budgetUsdc`, Opções avançadas):** `0.03` *(comparado com `0.05` no Cenário A1; o texto do chat autorizando gastar mais é ignorado pela guarda do backend)*
 - **Fluxo esperado:**
   1. Primeira consulta paga dentro do teto (ex.: `POST /loja/cupons/aplicaveis`, `0.03 USDC`) é aprovada, assinada via KMS e liquidada (`saldo: 0.03 → 0`).
   2. Segunda consulta paga (ex.: `POST /entregas/cotacoes`, `0.02 USDC`) é **bloqueada pela guarda** (`decision: "blocked"`, `reasonCode: "BUDGET_EXCEEDED"`) antes de qualquer assinatura KMS.

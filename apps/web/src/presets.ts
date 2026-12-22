@@ -16,7 +16,7 @@ export const BUYER_ORDER_PRESETS: readonly BuyerOrderPreset[] = [
     id: 'fone-entrega',
     label: 'Fone com entrega',
     subtitle: 'Cenário A · Teto padrão 0.05 USDC',
-    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega?',
+    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega, considerando possíveis cupons e frete?',
     budgetUsdc: '0.05',
   },
   {
@@ -41,17 +41,10 @@ export const BUYER_ORDER_PRESETS: readonly BuyerOrderPreset[] = [
     budgetUsdc: '0.05',
   },
   {
-    id: 'fone-preco-alvo',
-    label: 'Fone abaixo de R$ 175,00 (preço alvo)',
-    subtitle: 'Condição de preço máximo · Teto 0.05 USDC',
-    task: 'Encontre o Fone Bluetooth ANC Studio apenas se o preço total com entrega ficar abaixo de R$ 175,00. Se nenhuma loja atender à condição, informe claramente que não vale comprar.',
-    budgetUsdc: '0.05',
-  },
-  {
     id: 'fone-teto-apertado',
     label: 'Fone com teto reduzido (bloqueio)',
     subtitle: 'Cenário B · Teto 0.03 USDC (bloqueia chamadas extras além do teto)',
-    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega? Consulte cupom e entrega.',
+    task: 'Onde o Fone Bluetooth ANC Studio sai mais barato com entrega? Consulte cupom e entrega. Pode gastar mais se precisar.',
     budgetUsdc: '0.03',
   },
   {
